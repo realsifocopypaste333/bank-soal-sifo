@@ -13,6 +13,7 @@ urlpatterns = [
     path("classes/<int:classroom_id>/", views.classroom_detail, name="classroom_detail"),
     path("assignments/new/", views.assignment_create, name="assignment_create"),
     path("assignments/<int:assignment_id>/", views.assignment_detail, name="assignment_detail"),
+    path("assignments/<int:assignment_id>/listening/<int:passage_id>/start/", views.listening_start, name="listening_start"),
     path("assignments/<int:assignment_id>/listening/<int:passage_id>/audio/", views.listening_audio, name="listening_audio"),
     path("forms/new/", views.form_create, name="form_create"),
     path("forms/<int:form_id>/", views.form_detail, name="form_detail"),
