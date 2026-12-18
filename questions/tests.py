@@ -148,16 +148,23 @@ class EducationAccessTests(TestCase):
                 audio=SimpleUploadedFile("sample.wav", b"RIFF" + b"0" * 64, content_type="audio/wav"),
             )
             self.client.login(username="student", password="Student-pass-123")
-            url = reverse("listening_audio", kwargs={"assignment_id": assignment.pk, "passage_id": passage.pk})
-            first = self.client.get(url)
+            start_url = reverse("listening_start", kwargs={"assignment_id": assignment.pk, "passage_id": passage.pk})
+            first_start = self.client.post(start_url)
+            self.assertEqual(first_start.status_code, 200)
+            audio_url = first_start.json()["audio_url"]
+            first = self.client.get(audio_url)
             self.assertEqual(first.status_code, 200)
             first.close()
-            second = self.client.get(url)
-            self.assertEqual(second.status_code, 200)
-            second.close()
-            third = self.client.get(url)
-            self.assertEqual(third.status_code, 429)
+            ranged = self.client.get(audio_url, HTTP_RANGE="bytes=0-3")
+            self.assertEqual(ranged.status_code, 206)
+            ranged.close()
             playback = ListeningPlayback.objects.get(passage=passage, assignment=assignment, student=self.student)
+            self.assertEqual(playback.plays, 1)
+            second_start = self.client.post(start_url)
+            self.assertEqual(second_start.status_code, 200)
+            third_start = self.client.post(start_url)
+            self.assertEqual(third_start.status_code, 429)
+            playback.refresh_from_db()
             self.assertEqual(playback.plays, 2)
 
     def test_unenrolled_student_cannot_fetch_listening_audio(self):
@@ -174,5 +181,5 @@ class EducationAccessTests(TestCase):
                 audio=SimpleUploadedFile("sample.wav", b"RIFF" + b"0" * 64, content_type="audio/wav"),
             )
             self.client.login(username="outsider", password="Outsider-pass-123")
-            url = reverse("listening_audio", kwargs={"assignment_id": assignment.pk, "passage_id": passage.pk})
-            self.assertEqual(self.client.get(url).status_code, 403)
+            url = reverse("listening_start", kwargs={"assignment_id": assignment.pk, "passage_id": passage.pk})
+            self.assertEqual(self.client.post(url).status_code, 403)
