@@ -1,0 +1,1 @@
+{% extends "base.html" %}{% block content %}<section class="panel narrow"><p class="eyebrow">CLASSROOM</p><h1>Buat tugas atau ujian</h1><form method="post">{% csrf_token %}{{ form.as_p }}<button class="primary">Simpan tugas</button></form></section>{% endblock %}
