@@ -1,6 +1,6 @@
 import uuid
 from django.conf import settings
-from django.core.validators import MaxValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.urls import reverse
 
@@ -133,7 +133,7 @@ class ListeningPassage(models.Model):
     title = models.CharField(max_length=200)
     locale = models.CharField(max_length=16, default="en_US")
     transcript_visibility = models.CharField(max_length=20, choices=TranscriptVisibility.choices, default=TranscriptVisibility.AFTER_SUBMISSION)
-    max_plays = models.PositiveSmallIntegerField(default=2)
+    max_plays = models.PositiveSmallIntegerField(default=2, validators=[MinValueValidator(1), MaxValueValidator(20)])
     audio = models.FileField(upload_to="listening/generated/", blank=True)
     audio_sha256 = models.CharField(max_length=64, blank=True)
     generated_at = models.DateTimeField(null=True, blank=True)
@@ -149,8 +149,8 @@ class ListeningSegment(models.Model):
     speaker_label = models.CharField(max_length=80, default="Narrator")
     text = models.TextField()
     voice_model = models.CharField(max_length=240, help_text="Nama file .onnx relatif ke folder model Piper lokal")
-    length_scale = models.DecimalField(max_digits=3, decimal_places=2, default=1.00)
-    pause_after_ms = models.PositiveSmallIntegerField(default=350)
+    length_scale = models.DecimalField(max_digits=3, decimal_places=2, default=1.00, validators=[MinValueValidator(0.50), MaxValueValidator(2.00)])
+    pause_after_ms = models.PositiveSmallIntegerField(default=350, validators=[MaxValueValidator(5000)])
     class Meta:
         ordering = ["position", "id"]
     def __str__(self): return f"{self.speaker_label}: {self.text[:60]}"
