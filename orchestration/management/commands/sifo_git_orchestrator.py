@@ -4,6 +4,7 @@ from orchestration.git_orchestration import (
     add_coding_note, start_work, record_file_change, finish_work,
 )
 import time
+from pathlib import Path
 
 class Command(BaseCommand):
     help = "Operate SIFO's three-store SQLite-Git orchestration."
@@ -35,8 +36,12 @@ class Command(BaseCommand):
             else:
                 if not 3 <= o["interval"] <= 300: raise OrchestrationError("interval must be 3..300 seconds")
                 initialize()
+                last_snapshot = time.monotonic()
                 while True:
                     sync_outboxes()
+                    if time.monotonic() - last_snapshot >= 900:
+                        snapshot_all_stores()
+                        last_snapshot = time.monotonic()
                     time.sleep(o["interval"])
                 return
             self.stdout.write(str(result))
