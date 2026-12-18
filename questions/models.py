@@ -160,6 +160,8 @@ class ListeningPlayback(models.Model):
     assignment = models.ForeignKey(Assignment, on_delete=models.CASCADE, related_name="listening_playbacks")
     student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="listening_playbacks")
     plays = models.PositiveSmallIntegerField(default=0)
+    active_token = models.UUIDField(null=True, blank=True)
+    token_expires_at = models.DateTimeField(null=True, blank=True)
     last_played_at = models.DateTimeField(null=True, blank=True)
     class Meta:
         constraints = [models.UniqueConstraint(fields=["passage", "assignment", "student"], name="unique_listening_playback")]
