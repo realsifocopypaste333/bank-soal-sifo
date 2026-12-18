@@ -139,7 +139,8 @@ def form_create(request):
         return HttpResponseForbidden("Siswa tidak dapat membuat formulir.")
     form = FormEditorForm(request.POST or None)
     if user_role(request.user) == UserProfile.Role.TEACHER:
-        form.fields["classroom"].queryset = Classroom.objects.filter(teachers=request.user) | Classroom.objects.filter(homeroom_teacher=request.user)
+        form.fields["classroom"].queryset = (Classroom.objects.filter(teachers=request.user) | Classroom.objects.filter(homeroom_teacher=request.user)).distinct()
+        form.fields["subject"].queryset = form.fields["subject"].queryset.filter(teachers=request.user)
     if request.method == "POST" and form.is_valid():
         obj = form.save(commit=False)
         obj.owner = request.user
