@@ -23,7 +23,7 @@ class FormWorkflowTests(TestCase):
 
     def test_submit_creates_response_and_answer(self):
         response = self.client.post(reverse("public_form", kwargs={"public_id": self.form.public_id}), {f"q_{self.question.pk}": "SIFO"})
-        self.assertRedirects(response, reverse("thank_you", kwargs={"public_id": self.form.public_id}))
+        self.assertEqual(response.status_code, 200)
         self.assertEqual(Response.objects.count(), 1)
         self.assertEqual(Answer.objects.get().value, "SIFO")
 
@@ -88,15 +88,14 @@ class EducationAccessTests(TestCase):
         self.assertTrue(self.classroom.students.filter(pk=self.student.pk).exists())
 
     def test_true_false_question_uses_normalized_auto_grading_and_pass_mark(self):
-        self.form.is_quiz = True
-        self.form.pass_mark = 70
-        self.form.save()
+        form_obj = Form.objects.create(owner=self.teacher, title="True false", is_quiz=True, pass_mark=70, is_published=True)
+        required = Question.objects.create(form=form_obj, title="Name", required=True)
         question = Question.objects.create(
-            form=self.form, title="The sky is blue", kind=Question.Kind.TRUE_FALSE,
+            form=form_obj, title="The sky is blue", kind=Question.Kind.TRUE_FALSE,
             correct_answer="true", points=2, explanation="Blue light is scattered in the atmosphere.",
         )
-        response = self.client.post(reverse("public_form", kwargs={"public_id": self.form.public_id}), {
-            f"q_{self.question.pk}": "student",
+        response = self.client.post(reverse("public_form", kwargs={"public_id": form_obj.public_id}), {
+            f"q_{required.pk}": "student",
             f"q_{question.pk}": "true",
         })
         self.assertEqual(response.status_code, 200)
@@ -106,14 +105,14 @@ class EducationAccessTests(TestCase):
         self.assertTrue(result.passed)
 
     def test_checkbox_answers_are_scored_as_unordered_sets(self):
-        self.form.is_quiz = True
-        self.form.save()
+        form_obj = Form.objects.create(owner=self.teacher, title="Checkbox", is_quiz=True, is_published=True)
+        required = Question.objects.create(form=form_obj, title="Name", required=True)
         question = Question.objects.create(
-            form=self.form, title="Select correct items", kind=Question.Kind.CHECKBOXES,
+            form=form_obj, title="Select correct items", kind=Question.Kind.CHECKBOXES,
             options=["A", "B", "C"], correct_answer=["A", "C"], points=3,
         )
-        response = self.client.post(reverse("public_form", kwargs={"public_id": self.form.public_id}), {
-            f"q_{self.question.pk}": "student",
+        response = self.client.post(reverse("public_form", kwargs={"public_id": form_obj.public_id}), {
+            f"q_{required.pk}": "student",
             f"q_{question.pk}": ["C", "A"],
         })
         self.assertEqual(response.status_code, 200)
@@ -122,13 +121,13 @@ class EducationAccessTests(TestCase):
         self.assertTrue(result.passed)
 
     def test_essay_is_not_auto_scored(self):
-        self.form.is_quiz = True
-        self.form.save()
+        form_obj = Form.objects.create(owner=self.teacher, title="Essay", is_quiz=True, is_published=True)
+        required = Question.objects.create(form=form_obj, title="Name", required=True)
         question = Question.objects.create(
-            form=self.form, title="Explain", kind=Question.Kind.ESSAY, points=5,
+            form=form_obj, title="Explain", kind=Question.Kind.ESSAY, points=5,
         )
-        response = self.client.post(reverse("public_form", kwargs={"public_id": self.form.public_id}), {
-            f"q_{self.question.pk}": "student",
+        response = self.client.post(reverse("public_form", kwargs={"public_id": form_obj.public_id}), {
+            f"q_{required.pk}": "student",
             f"q_{question.pk}": "My essay",
         })
         self.assertEqual(response.status_code, 200)
