@@ -1,0 +1,1 @@
+{% extends "base.html" %}{% block content %}<section class="panel empty"><h1>Jawaban berhasil dikumpulkan</h1><p>{{ assignment.title }}</p>{% if response.max_score != None %}<h2>Skor {{ response.score }}/{{ response.max_score }}</h2>{% else %}<p>Guru akan memeriksa jawaban Anda.</p>{% endif %}</section>{% endblock %}
