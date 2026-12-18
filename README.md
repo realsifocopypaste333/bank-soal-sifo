@@ -111,3 +111,26 @@ python manage.py makemigrations --check --dry-run
 Drag-and-drop form editing, question banks, conditional sections, file uploads, timed exams, randomized question pools, manual grading, rubric scoring, CSV/XLSX/PDF exports, charts, attendance, announcements, class discussion, gradebook, parent/guardian access, notifications, audit logs and multi-school tenancy.
 
 This repository is a working foundation, not yet a feature-complete Google Forms Pro replacement. Production readiness requires passing CI, deployment acceptance tests, security review, backup/restore drills and real LAN testing.
+
+
+## Advanced assessment and listening\n\nThe assessment engine now supports question categories and explanations, True/False, essay and fill-in-the-blank questions, checkbox multi-answer scoring, shuffled question order, pass marks and configurable result visibility. See `docs/GITHUB_BENCHMARK.md` for the open-source project comparison and adoption notes.\n\nListening assignments support ordered multi-speaker dialogue segments and real local Piper neural synthesis. Install/provision local voice models before exams; students access protected audio through an assignment endpoint with server-enforced replay limits. Setup and licensing are documented in `docs/LISTENING_TTS.md`. TTS is optional at runtime and never falls back to cloud or placeholder recordings.\n\n## SIFO Multi SQLite-Git Orchestration
+
+The school application database `db.sqlite3` remains separate. SIFO orchestration adds exactly three local SQLite stores:
+
+- `vaults/orchestration/main.sqlite3`: append-oriented event ledger and entity index.
+- `vaults/orchestration/coding.sqlite3`: technical notes and decisions.
+- `vaults/orchestration/working.sqlite3`: work sessions, bounded file snapshots, and test records.
+
+Each store has its own local Git vault under `vaults/main-orchestration`, `vaults/coding-orchestration`, and `vaults/working-coding`. Coding/Working outbox events retain stable UUIDs; the primary ledger commits before an outbox row is acknowledged. Git remotes are never pulled or pushed automatically. Orchestration is designed to be independent of exam request handling.
+
+Initialize/check locally with:
+
+```sh
+python manage.py sifo_git_orchestrator init
+python manage.py sifo_git_orchestrator check
+python manage.py sifo_git_orchestrator status
+python manage.py sifo_git_orchestrator sync
+python manage.py sifo_git_orchestrator snapshot-all
+```
+
+The optional systemd unit template is `deploy/systemd/sifo-git-orchestrator.service`. Review and adapt its `WorkingDirectory` and virtualenv path before enabling it. Do not enable the daemon until snapshot/restore validation has been reviewed for the deployment.

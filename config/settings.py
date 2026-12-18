@@ -30,6 +30,7 @@ INSTALLED_APPS = [
     "django.contrib.admin", "django.contrib.auth", "django.contrib.contenttypes",
     "django.contrib.sessions", "django.contrib.messages", "django.contrib.staticfiles",
     "questions",
+    "orchestration",
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
@@ -84,3 +85,8 @@ if not DEBUG:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     X_FRAME_OPTIONS = "DENY"
+
+# Local protected media storage. Listening audio is served only through an access-checked view.
+MEDIA_URL = "/media/"
+MEDIA_ROOT = BASE_DIR / "var" / "media"
+SIFO_TTS_VOICE_DIR = Path(os.getenv("SIFO_TTS_VOICE_DIR", str(BASE_DIR / "models" / "piper"))).resolve()

@@ -2,13 +2,41 @@ from django.contrib import messages
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.db.models import Count
-from django.http import Http404, HttpResponseForbidden
+from django.db.models import Count, F
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseForbidden, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
+from datetime import timedelta
+import re
+import uuid
 from django.views.decorators.http import require_POST
+import random
 from .forms import FormEditorForm, QuestionEditorForm, PublicResponseForm, SignupForm, AssignmentEditorForm, ClassroomSetupForm, SubjectSetupForm
-from .models import Answer, Form, Question, Response, UserProfile, Classroom, Assignment, Subject, Enrollment
+from .models import Answer, Form, Question, Response, UserProfile, Classroom, Assignment, Subject, Enrollment, ListeningPassage, ListeningPlayback
+
+
+def grade_submission(form_obj, response, questions, cleaned_data):
+    score = max_score = 0
+    for question in questions:
+        value = cleaned_data.get(f"q_{question.pk}", "")
+        if hasattr(value, "isoformat"):
+            value = value.isoformat()
+        Answer.objects.create(response=response, question=question, value=value)
+        if form_obj.is_quiz and question.correct_answer is not None and question.kind != Question.Kind.ESSAY:
+            max_score += question.points
+            expected = question.correct_answer
+            if isinstance(value, list) or isinstance(expected, list):
+                correct = sorted(map(str, value if isinstance(value, list) else [value])) == sorted(map(str, expected if isinstance(expected, list) else [expected]))
+            else:
+                correct = str(value).strip().casefold() == str(expected).strip().casefold()
+            if correct:
+                score += question.points
+    if form_obj.is_quiz:
+        response.score, response.max_score = score, max_score
+        response.passed = (score * 100 >= form_obj.pass_mark * max_score) if max_score else None
+        response.save(update_fields=["score", "max_score", "passed"])
+    return response
 
 def user_role(user):
     if user.is_superuser or user.is_staff:
@@ -117,25 +145,146 @@ def assignment_detail(request, assignment_id):
     if assignment.due_at and timezone.now() > assignment.due_at:
         return render(request, "questions/assignment_closed.html", {"assignment": assignment, "attempts": previous})
     questions = list(assignment.form.questions.all())
+    if assignment.form.shuffle_questions:
+        random.SystemRandom().shuffle(questions)
     form = PublicResponseForm(request.POST or None, questions=questions)
     if request.method == "POST" and form.is_valid():
         score = max_score = 0
         with transaction.atomic():
             response = Response.objects.create(form=assignment.form, assignment=assignment, respondent=request.user, respondent_email=request.user.email)
-            for question in questions:
-                value = form.cleaned_data.get(f"q_{question.pk}", "")
-                if hasattr(value, "isoformat"):
-                    value = value.isoformat()
-                Answer.objects.create(response=response, question=question, value=value)
-                if assignment.form.is_quiz and question.correct_answer is not None:
-                    max_score += question.points
-                    if str(value) == str(question.correct_answer):
-                        score += question.points
-            if assignment.form.is_quiz:
-                response.score, response.max_score = score, max_score
-                response.save(update_fields=["score", "max_score"])
-        return render(request, "questions/assignment_submitted.html", {"assignment": assignment, "response": response})
-    return render(request, "questions/assignment_take.html", {"assignment": assignment, "form": form, "attempts_left": assignment.max_attempts - previous})
+            grade_submission(assignment.form, response, questions, form.cleaned_data)
+        return render(request, "questions/assignment_submitted.html", {"assignment": assignment, "response": response, "show_results": assignment.form.show_results, "listening_passage": assignment.form.listening_passages.prefetch_related("segments").first()})
+    passage = assignment.form.listening_passages.prefetch_related("segments").first()
+    return render(request, "questions/assignment_take.html", {"assignment": assignment, "form": form, "attempts_left": assignment.max_attempts - previous, "listening_passage": passage})
+
+
+@login_required
+def _authorized_listening_assignment(request, assignment_id):
+    assignment = get_object_or_404(Assignment, pk=assignment_id, is_published=True)
+    role = user_role(request.user)
+    if role == UserProfile.Role.STUDENT:
+        if not assignment.classroom.enrollments.filter(student=request.user, is_active=True).exists():
+            return None, HttpResponseForbidden("Anda bukan anggota kelas ini.")
+        if assignment.available_from and timezone.now() < assignment.available_from:
+            return None, HttpResponseForbidden("Tugas belum tersedia.")
+        if assignment.due_at and timezone.now() > assignment.due_at:
+            return None, HttpResponseForbidden("Tugas sudah ditutup.")
+    elif role == UserProfile.Role.TEACHER:
+        if assignment.created_by_id != request.user.pk and not assignment.classroom.teachers.filter(pk=request.user.pk).exists() and assignment.classroom.homeroom_teacher_id != request.user.pk:
+            return None, HttpResponseForbidden("Anda tidak memiliki akses ke tugas ini.")
+    elif role != UserProfile.Role.ADMIN:
+        return None, HttpResponseForbidden("Anda tidak memiliki akses ke audio ini.")
+    return assignment, None
+
+
+@login_required
+@require_POST
+def listening_start(request, assignment_id, passage_id):
+    assignment, denied = _authorized_listening_assignment(request, assignment_id)
+    if denied:
+        return denied
+    passage = get_object_or_404(ListeningPassage, pk=passage_id, form=assignment.form)
+    if not passage.audio:
+        raise Http404("Audio listening belum dibuat.")
+    audio_url = reverse("listening_audio", kwargs={"assignment_id": assignment.pk, "passage_id": passage.pk})
+    if user_role(request.user) == UserProfile.Role.STUDENT:
+        playback, _ = ListeningPlayback.objects.get_or_create(passage=passage, assignment=assignment, student=request.user)
+        token = uuid.uuid4()
+        now = timezone.now()
+        updated = ListeningPlayback.objects.filter(pk=playback.pk, plays__lt=passage.max_plays).update(
+            plays=F("plays") + 1, active_token=token,
+            token_expires_at=now + timedelta(minutes=30), last_played_at=now,
+        )
+        if not updated:
+            return JsonResponse({"error": "Batas pemutaran audio telah tercapai."}, status=429)
+        playback.refresh_from_db()
+        audio_url += "?token=" + str(token)
+        return JsonResponse({"audio_url": audio_url, "plays_remaining": passage.max_plays - playback.plays})
+    return JsonResponse({"audio_url": audio_url, "plays_remaining": None})
+
+
+@login_required
+@require_POST
+def listening_finish(request, assignment_id, passage_id):
+    assignment, denied = _authorized_listening_assignment(request, assignment_id)
+    if denied:
+        return denied
+    passage = get_object_or_404(ListeningPassage, pk=passage_id, form=assignment.form)
+    if user_role(request.user) == UserProfile.Role.STUDENT:
+        try:
+            token = uuid.UUID(request.POST.get("token", ""))
+        except (ValueError, TypeError, AttributeError):
+            return HttpResponseForbidden("Token pemutaran tidak valid.")
+        ListeningPlayback.objects.filter(
+            passage=passage, assignment=assignment, student=request.user, active_token=token
+        ).update(active_token=None, token_expires_at=None)
+    return JsonResponse({"finished": True})
+
+
+@login_required
+def listening_audio(request, assignment_id, passage_id):
+    assignment, denied = _authorized_listening_assignment(request, assignment_id)
+    if denied:
+        return denied
+    passage = get_object_or_404(ListeningPassage, pk=passage_id, form=assignment.form)
+    if not passage.audio:
+        raise Http404("Audio listening belum dibuat.")
+    if user_role(request.user) == UserProfile.Role.STUDENT:
+        token = request.GET.get("token", "")
+        try:
+            token = uuid.UUID(token)
+        except (ValueError, TypeError, AttributeError):
+            return HttpResponseForbidden("Mulai sesi pemutaran terlebih dahulu.")
+        valid = ListeningPlayback.objects.filter(
+            passage=passage, assignment=assignment, student=request.user,
+            active_token=token, token_expires_at__gt=timezone.now(),
+        ).exists()
+        if not valid:
+            return HttpResponseForbidden("Sesi pemutaran audio tidak valid atau sudah kedaluwarsa.")
+
+    audio_file = passage.audio.open("rb")
+    size = passage.audio.size
+    range_header = request.headers.get("Range", "")
+    if range_header:
+        match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header.strip())
+        if not match or (not match.group(1) and not match.group(2)):
+            audio_file.close()
+            return HttpResponse(status=416, headers={"Content-Range": f"bytes */{size}"})
+        if not match.group(1):
+            suffix = int(match.group(2))
+            start = max(size - suffix, 0)
+            end = size - 1
+        else:
+            start = int(match.group(1))
+            end = int(match.group(2)) if match.group(2) else size - 1
+        if start >= size or end < start:
+            audio_file.close()
+            return HttpResponse(status=416, headers={"Content-Range": f"bytes */{size}"})
+        end = min(end, size - 1)
+        length = end - start + 1
+        def stream_range():
+            try:
+                audio_file.seek(start)
+                remaining = length
+                while remaining:
+                    chunk = audio_file.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+                    yield chunk
+            finally:
+                audio_file.close()
+        response = StreamingHttpResponse(stream_range(), status=206, content_type="audio/wav")
+        response["Content-Range"] = f"bytes {start}-{end}/{size}"
+        response["Content-Length"] = str(length)
+    else:
+        response = FileResponse(audio_file, content_type="audio/wav")
+        response["Content-Length"] = str(size)
+    response["Accept-Ranges"] = "bytes"
+    response["Cache-Control"] = "private, no-store"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
+
 
 @login_required
 def form_create(request):
@@ -224,6 +373,8 @@ def response_list(request, form_id):
 def public_form(request, public_id):
     obj = get_object_or_404(Form, public_id=public_id, is_published=True)
     questions = list(obj.questions.all())
+    if obj.shuffle_questions:
+        random.SystemRandom().shuffle(questions)
     if request.method == "POST":
         form = PublicResponseForm(request.POST, questions=questions)
         if form.is_valid():
@@ -234,19 +385,8 @@ def public_form(request, public_id):
                 score = max_score = 0
                 with transaction.atomic():
                     response = Response.objects.create(form=obj, respondent=request.user if request.user.is_authenticated else None, respondent_email=email)
-                    for question in questions:
-                        value = form.cleaned_data.get(f"q_{question.pk}", "")
-                        if hasattr(value, "isoformat"):
-                            value = value.isoformat()
-                        Answer.objects.create(response=response, question=question, value=value)
-                        if obj.is_quiz and question.correct_answer is not None:
-                            max_score += question.points
-                            if str(value) == str(question.correct_answer):
-                                score += question.points
-                    if obj.is_quiz:
-                        response.score, response.max_score = score, max_score
-                        response.save(update_fields=["score", "max_score"])
-                return redirect("thank_you", public_id=obj.public_id)
+                    grade_submission(obj, response, questions, form.cleaned_data)
+                return render(request, "questions/public_submitted.html", {"form_obj": obj, "response": response, "show_results": obj.show_results})
     else:
         form = PublicResponseForm(questions=questions)
     return render(request, "questions/public_form.html", {"form_obj": obj, "form": form})

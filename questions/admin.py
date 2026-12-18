@@ -1,6 +1,6 @@
 from django.contrib import admin
 from .models import (UserProfile, Subject, Classroom, Enrollment, Assignment,
-                     Form, Question, Response, Answer)
+                     Form, Question, Response, Answer, ListeningPassage, ListeningSegment, ListeningPlayback)
 
 @admin.register(UserProfile)
 class UserProfileAdmin(admin.ModelAdmin):
@@ -47,3 +47,21 @@ admin.site.register(Enrollment)
 admin.site.register(Question)
 admin.site.register(Response)
 admin.site.register(Answer)
+
+
+class ListeningSegmentInline(admin.TabularInline):
+    model = ListeningSegment
+    extra = 1
+
+@admin.register(ListeningPassage)
+class ListeningPassageAdmin(admin.ModelAdmin):
+    list_display = ("title", "form", "locale", "max_plays", "generated_at")
+    list_filter = ("locale", "transcript_visibility")
+    search_fields = ("title", "form__title")
+    inlines = [ListeningSegmentInline]
+
+@admin.register(ListeningPlayback)
+class ListeningPlaybackAdmin(admin.ModelAdmin):
+    list_display = ("passage", "assignment", "student", "plays", "last_played_at")
+    list_filter = ("passage", "assignment")
+    readonly_fields = ("plays", "last_played_at")

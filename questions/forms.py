@@ -12,28 +12,43 @@ class SignupForm(UserCreationForm):
 class FormEditorForm(forms.ModelForm):
     class Meta:
         model = Form
-        fields = ["title", "description", "classroom", "subject", "is_quiz", "collect_email", "allow_multiple_responses"]
-        widgets = {"description": forms.Textarea(attrs={"rows": 3})}
+        fields = ["title", "description", "classroom", "subject", "is_quiz", "collect_email", "allow_multiple_responses", "shuffle_questions", "show_results", "pass_mark"]
+        widgets = {"description": forms.Textarea(attrs={"rows": 3}), "pass_mark": forms.NumberInput(attrs={"min": 0, "max": 100})}
 
 class QuestionEditorForm(forms.ModelForm):
     options_text = forms.CharField(required=False, label="Pilihan (satu pilihan per baris)", widget=forms.Textarea(attrs={"rows": 4, "placeholder": "Pilihan A\nPilihan B\nPilihan C"}))
-    correct_answer_text = forms.CharField(required=False, label="Jawaban benar (opsional)")
+    correct_answer_text = forms.CharField(required=False, label="Jawaban benar (untuk kotak centang, satu jawaban per baris)")
     class Meta:
         model = Question
-        fields = ["title", "description", "kind", "required", "position", "points"]
+        fields = ["title", "description", "category", "explanation", "kind", "required", "position", "points"]
+        widgets = {"explanation": forms.Textarea(attrs={"rows": 3})}
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if self.instance and self.instance.pk:
-            self.fields["options_text"].initial = "\n".join(self.instance.options or [])
-            if self.instance.correct_answer is not None:
-                self.fields["correct_answer_text"].initial = str(self.instance.correct_answer)
+            self.fields["options_text"].initial = "\\n".join(self.instance.options or [])
+            answer = self.instance.correct_answer
+            if answer is not None:
+                self.fields["correct_answer_text"].initial = "\\n".join(answer) if isinstance(answer, list) else str(answer)
+    def clean(self):
+        cleaned = super().clean()
+        kind = cleaned.get("kind")
+        options = [line.strip() for line in (cleaned.get("options_text") or "").splitlines() if line.strip()]
+        answer_lines = [line.strip() for line in (cleaned.get("correct_answer_text") or "").splitlines() if line.strip()]
+        if kind in (Question.Kind.MULTIPLE, Question.Kind.DROPDOWN, Question.Kind.CHECKBOXES) and len(options) < 2:
+            self.add_error("options_text", "Tambahkan setidaknya dua pilihan.")
+        if kind == Question.Kind.TRUE_FALSE and answer_lines and answer_lines[0].lower() not in ("true", "false", "benar", "salah"):
+            self.add_error("correct_answer_text", "Jawaban benar/salah harus true atau false.")
+        if kind in (Question.Kind.MULTIPLE, Question.Kind.DROPDOWN) and answer_lines and answer_lines[0] not in options:
+            self.add_error("correct_answer_text", "Jawaban benar harus sama dengan salah satu pilihan.")
+        if kind == Question.Kind.CHECKBOXES and any(answer not in options for answer in answer_lines):
+            self.add_error("correct_answer_text", "Semua jawaban benar harus berasal dari pilihan yang tersedia.")
+        return cleaned
     def save(self, commit=True):
         obj = super().save(commit=False)
         obj.options = [line.strip() for line in self.cleaned_data["options_text"].splitlines() if line.strip()]
-        answer = self.cleaned_data["correct_answer_text"].strip()
-        obj.correct_answer = answer if answer else None
-        if commit:
-            obj.save()
+        answers = [line.strip() for line in self.cleaned_data["correct_answer_text"].splitlines() if line.strip()]
+        obj.correct_answer = answers if obj.kind == Question.Kind.CHECKBOXES and answers else (answers[0] if answers else None)
+        if commit: obj.save()
         return obj
 
 class ClassroomSetupForm(forms.ModelForm):
@@ -78,10 +93,12 @@ class PublicResponseForm(forms.Form):
         for question in questions:
             common = {"required": question.required, "label": question.title, "help_text": question.description}
             name = f"q_{question.pk}"
-            if question.kind == Question.Kind.SHORT:
+            if question.kind in (Question.Kind.SHORT, Question.Kind.FILL_BLANK):
                 field = forms.CharField(max_length=2000, widget=forms.TextInput(attrs={"placeholder": "Jawaban Anda"}), **common)
-            elif question.kind == Question.Kind.PARAGRAPH:
-                field = forms.CharField(max_length=10000, widget=forms.Textarea(attrs={"rows": 4, "placeholder": "Jawaban Anda"}), **common)
+            elif question.kind in (Question.Kind.PARAGRAPH, Question.Kind.ESSAY):
+                field = forms.CharField(max_length=10000, widget=forms.Textarea(attrs={"rows": 5, "placeholder": "Tulis jawaban Anda"}), **common)
+            elif question.kind == Question.Kind.TRUE_FALSE:
+                field = forms.ChoiceField(choices=[("true", "Benar"), ("false", "Salah")], widget=forms.RadioSelect, **common)
             elif question.kind in (Question.Kind.MULTIPLE, Question.Kind.DROPDOWN):
                 choices = [(v, v) for v in question.options]
                 field = forms.ChoiceField(choices=choices, widget=forms.RadioSelect if question.kind == Question.Kind.MULTIPLE else forms.Select, **common)
