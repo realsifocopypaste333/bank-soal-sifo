@@ -45,7 +45,7 @@ Use one voice model per segment to make dialogue speaker changes explicit. The c
 
 ## Student access and replay policy
 
-Students must be logged in, enrolled in the assigned class, and within the assignment availability window. The audio endpoint increments a server-side playback counter and rejects playback after the configured limit. Transcript visibility can be hidden, shown after submission, or always shown. The browser's audio controls are only a convenience; the server is the authority for replay limits.
+Students must be logged in, enrolled in the assigned class, and within the assignment availability window. The explicit playback-start endpoint increments a server-side counter and issues a short-lived token. Browser byte-range requests reuse that token and do not consume extra attempts. The player invalidates the token when playback ends; new playback starts consume another attempt. Expired or invalid tokens are rejected. Transcript visibility can be hidden, shown after submission, or always shown. The browser's audio controls are only a convenience; the server is the authority for replay limits. The protected audio endpoint supports HTTP byte ranges for seeking.
 
 ## Operational checks
 
