@@ -113,7 +113,7 @@ Drag-and-drop form editing, question banks, conditional sections, file uploads, 
 This repository is a working foundation, not yet a feature-complete Google Forms Pro replacement. Production readiness requires passing CI, deployment acceptance tests, security review, backup/restore drills and real LAN testing.
 
 
-## SIFO Multi SQLite-Git Orchestration
+## Advanced assessment and listening\n\nThe assessment engine now supports question categories and explanations, True/False, essay and fill-in-the-blank questions, checkbox multi-answer scoring, shuffled question order, pass marks and configurable result visibility. See `docs/GITHUB_BENCHMARK.md` for the open-source project comparison and adoption notes.\n\nListening assignments support ordered multi-speaker dialogue segments and real local Piper neural synthesis. Install/provision local voice models before exams; students access protected audio through an assignment endpoint with server-enforced replay limits. Setup and licensing are documented in `docs/LISTENING_TTS.md`. TTS is optional at runtime and never falls back to cloud or placeholder recordings.\n\n## SIFO Multi SQLite-Git Orchestration
 
 The school application database `db.sqlite3` remains separate. SIFO orchestration adds exactly three local SQLite stores:
 
