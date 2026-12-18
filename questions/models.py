@@ -122,3 +122,44 @@ class Answer(models.Model):
     value = models.JSONField(blank=True, default=str)
     class Meta:
         constraints = [models.UniqueConstraint(fields=["response", "question"], name="unique_response_question")]
+
+
+class ListeningPassage(models.Model):
+    class TranscriptVisibility(models.TextChoices):
+        NEVER = "never", "Tidak pernah ditampilkan"
+        AFTER_SUBMISSION = "after_submission", "Setelah mengumpulkan jawaban"
+        ALWAYS = "always", "Selalu ditampilkan"
+    form = models.ForeignKey(Form, on_delete=models.CASCADE, related_name="listening_passages")
+    title = models.CharField(max_length=200)
+    locale = models.CharField(max_length=16, default="en_US")
+    transcript_visibility = models.CharField(max_length=20, choices=TranscriptVisibility.choices, default=TranscriptVisibility.AFTER_SUBMISSION)
+    max_plays = models.PositiveSmallIntegerField(default=2)
+    audio = models.FileField(upload_to="listening/generated/", blank=True)
+    audio_sha256 = models.CharField(max_length=64, blank=True)
+    generated_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="listening_passages")
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        ordering = ["id"]
+    def __str__(self): return self.title
+
+class ListeningSegment(models.Model):
+    passage = models.ForeignKey(ListeningPassage, on_delete=models.CASCADE, related_name="segments")
+    position = models.PositiveIntegerField(default=0)
+    speaker_label = models.CharField(max_length=80, default="Narrator")
+    text = models.TextField()
+    voice_model = models.CharField(max_length=240, help_text="Nama file .onnx relatif ke folder model Piper lokal")
+    length_scale = models.DecimalField(max_digits=3, decimal_places=2, default=1.00)
+    pause_after_ms = models.PositiveSmallIntegerField(default=350)
+    class Meta:
+        ordering = ["position", "id"]
+    def __str__(self): return f"{self.speaker_label}: {self.text[:60]}"
+
+class ListeningPlayback(models.Model):
+    passage = models.ForeignKey(ListeningPassage, on_delete=models.CASCADE, related_name="playbacks")
+    assignment = models.ForeignKey(Assignment, on_delete=models.CASCADE, related_name="listening_playbacks")
+    student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="listening_playbacks")
+    plays = models.PositiveSmallIntegerField(default=0)
+    last_played_at = models.DateTimeField(null=True, blank=True)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["passage", "assignment", "student"], name="unique_listening_playback")]
