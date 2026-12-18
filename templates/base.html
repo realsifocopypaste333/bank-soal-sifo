@@ -1,7 +1,36 @@
 {% load static %}
 <!doctype html>
-<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}SIFO Education{% endblock %}</title><link rel="stylesheet" href="{% static 'questions/app.css' %}"></head>
-<body><header class="topbar"><a class="brand" href="/">SIFO <span>Education</span></a><nav>{% if user.is_authenticated %}<a href="{% url 'dashboard' %}">Dashboard</a><a href="{% url 'classroom_list' %}">Kelas</a>{% if user.is_superuser or user.is_staff %}<a href="/admin/">Admin</a>{% endif %}<form method="post" action="{% url 'logout' %}" style="display:inline">{% csrf_token %}<button class="link">Keluar</button></form>{% else %}<a href="{% url 'login' %}">Masuk</a><a href="{% url 'signup' %}">Daftar</a>{% endif %}</nav></header>
-<main class="container">{% if messages %}{% for message in messages %}<div class="notice">{{ message }}</div>{% endfor %}{% block content %}{% endblock %}</main>
-<footer>SIFO Education · Question Bank & Classroom · Django</footer></body></html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>{% block title %}SIFO Education{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'questions/app.css' %}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">SIFO <span>Education</span></a>
+    <nav>
+      {% if user.is_authenticated %}
+        <a href="{% url 'dashboard' %}">Dashboard</a>
+        <a href="{% url 'classroom_list' %}">Kelas</a>
+        {% if user.is_superuser or user.is_staff %}<a href="/admin/">Admin</a>{% endif %}
+        <form method="post" action="{% url 'logout' %}" style="display:inline">
+          {% csrf_token %}<button class="link" type="submit">Keluar</button>
+        </form>
+      {% else %}
+        <a href="{% url 'login' %}">Masuk</a>
+        <a href="{% url 'signup' %}">Daftar</a>
+      {% endif %}
+    </nav>
+  </header>
+  <main class="container">
+    {% if messages %}
+      {% for message in messages %}<div class="notice">{{ message }}</div>{% endfor %}
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer>SIFO Education · Question Bank & Classroom · Django</footer>
+</body>
+</html>
