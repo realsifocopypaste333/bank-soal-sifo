@@ -1,0 +1,17 @@
+from django.urls import path
+from . import views
+
+urlpatterns = [
+    path("", views.home, name="home"),
+    path("dashboard/", views.dashboard, name="dashboard"),
+    path("forms/new/", views.form_create, name="form_create"),
+    path("forms/<int:form_id>/", views.form_detail, name="form_detail"),
+    path("forms/<int:form_id>/settings/", views.form_settings, name="form_settings"),
+    path("forms/<int:form_id>/questions/new/", views.question_create, name="question_create"),
+    path("forms/<int:form_id>/questions/<int:question_id>/edit/", views.question_edit, name="question_edit"),
+    path("forms/<int:form_id>/questions/<int:question_id>/delete/", views.question_delete, name="question_delete"),
+    path("forms/<int:form_id>/publish/", views.form_publish, name="form_publish"),
+    path("forms/<int:form_id>/responses/", views.response_list, name="response_list"),
+    path("f/<uuid:public_id>/", views.public_form, name="public_form"),
+    path("f/<uuid:public_id>/thanks/", views.thank_you, name="thank_you"),
+]
