@@ -95,8 +95,9 @@ def sync_outboxes(batch_size=BATCH_SIZE):
     return delivered
 
 def initialize_stores_only():
-    for name,path in (("main",MAIN_DB),("coding",CODING_DB),("working",WORKING_DB)):
-        if not path.exists(): _init_one(name,path)
+    missing=[str(path) for path in (MAIN_DB,CODING_DB,WORKING_DB) if not path.is_file()]
+    if missing:
+        raise OrchestrationError("Required orchestration store is missing; run the explicit init action: " + ", ".join(missing))
 
 def _display_path(path):
     try: return str(path.relative_to(settings.BASE_DIR))
