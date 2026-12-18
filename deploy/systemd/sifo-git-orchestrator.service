@@ -1,0 +1,16 @@
+[Unit]
+Description=SIFO three-store SQLite-Git orchestrator
+After=local-fs.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/bank-soal-sifo
+EnvironmentFile=-%h/bank-soal-sifo/.env
+ExecStart=%h/bank-soal-sifo/.venv/bin/python %h/bank-soal-sifo/manage.py sifo_git_orchestrator daemon --interval 15
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target
