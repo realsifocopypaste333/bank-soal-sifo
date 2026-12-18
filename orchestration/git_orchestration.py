@@ -204,16 +204,10 @@ def snapshot_all_stores():
         manifest_path=archive_dir/"manifest.json"
         manifest_path.write_text(_json(manifest)+"\\n",encoding="utf-8")
         archive=archive_dir/"checkpoint.7z"
-        subprocess.run([seven_zip,"a","-t7z","-mx=5",str(archive),str(archive_dir/"main.sqlite3"),str(archive_dir/"coding.sqlite3"),str(archive_dir/"working.sqlite3"),str(manifest_path)],check=True,capture_output=True,text=True)
+        subprocess.run([seven_zip,"a","-t7z","-mx=5",str(archive),str(archive_dir/"main.sqlite3"),str(archive_dir/"coding.sqlite3"),str(archive_dir/"working.sqlite3")],check=True,capture_output=True,text=True)
         subprocess.run([seven_zip,"t",str(archive)],check=True,capture_output=True,text=True)
         archive_hash=hashlib.sha256(archive.read_bytes()).hexdigest()
         manifest["archive"]={"file":archive.name,"sha256":archive_hash,"bytes":archive.stat().st_size}
-        manifest_path.write_text(_json(manifest)+"\\n",encoding="utf-8")
-        # Rebuild archive so it contains the final manifest including archive hash.
-        subprocess.run([seven_zip,"a","-t7z","-mx=5",str(archive),str(manifest_path)],check=True,capture_output=True,text=True)
-        subprocess.run([seven_zip,"t",str(archive)],check=True,capture_output=True,text=True)
-        archive_hash=hashlib.sha256(archive.read_bytes()).hexdigest()
-        manifest["archive"]["sha256"]=archive_hash; manifest["archive"]["bytes"]=archive.stat().st_size
         manifest_path.write_text(_json(manifest)+"\\n",encoding="utf-8")
         _ensure_git(MAIN_GIT)
         checkpoint_vault=MAIN_GIT/"checkpoints"/checkpoint
