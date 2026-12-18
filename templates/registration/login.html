@@ -1,0 +1,1 @@
+{% extends "base.html" %}{% block title %}Masuk · SIFO Forms{% endblock %}{% block content %}<section class="panel narrow"><h1>Masuk ke SIFO Forms</h1><form method="post">{% csrf_token %}{{ form.as_p }}<button class="primary">Masuk</button></form><p class="muted">Buat akun melalui administrator Django untuk versi awal ini.</p></section>{% endblock %}
