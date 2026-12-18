@@ -1,0 +1,1 @@
+{% extends "base.html" %}{% block title %}Daftar · SIFO Forms{% endblock %}{% block content %}<section class="panel narrow"><p class="eyebrow">BUAT AKUN</p><h1>Daftar SIFO Forms</h1><form method="post">{% csrf_token %}{{ form.as_p }}<button class="primary">Buat akun</button></form><p class="muted">Sudah punya akun? <a href="{% url 'login' %}">Masuk</a></p></section>{% endblock %}
