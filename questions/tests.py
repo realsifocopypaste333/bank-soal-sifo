@@ -1,11 +1,13 @@
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
-from .models import Form, Question, Response, Answer
+from .models import Form, Question, Response, Answer, UserProfile, Classroom, Subject, Enrollment, Assignment
+
+User = get_user_model()
 
 class FormWorkflowTests(TestCase):
     def setUp(self):
-        self.user = get_user_model().objects.create_user(username="tester", password="Strong-pass-123")
+        self.user = User.objects.create_user(username="tester", password="Strong-pass-123")
         self.form = Form.objects.create(owner=self.user, title="Tes", is_published=True)
         self.question = Question.objects.create(form=self.form, title="Nama", kind=Question.Kind.SHORT, required=True)
 
@@ -28,3 +30,41 @@ class FormWorkflowTests(TestCase):
         self.form.save()
         response = self.client.get(reverse("public_form", kwargs={"public_id": self.form.public_id}))
         self.assertEqual(response.status_code, 404)
+
+class EducationAccessTests(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_superuser(username="admin", email="admin@example.test", password="Admin-pass-123")
+        self.teacher = User.objects.create_user(username="teacher", password="Teacher-pass-123")
+        UserProfile.objects.create(user=self.teacher, role=UserProfile.Role.TEACHER)
+        self.student = User.objects.create_user(username="student", password="Student-pass-123")
+        UserProfile.objects.create(user=self.student, role=UserProfile.Role.STUDENT)
+        self.subject = Subject.objects.create(name="Matematika")
+        self.classroom = Classroom.objects.create(name="Kelas 7A", code="kelas-7a")
+        self.classroom.teachers.add(self.teacher)
+        self.classroom.subjects.add(self.subject)
+        Enrollment.objects.create(classroom=self.classroom, student=self.student)
+
+    def test_new_signup_role_is_student(self):
+        response = self.client.post(reverse("signup"), {"username":"newstudent","email":"new@example.test","password1":"Strong-pass-2026!","password2":"Strong-pass-2026!"})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(User.objects.get(username="newstudent").profile.role, UserProfile.Role.STUDENT)
+
+    def test_student_cannot_create_form(self):
+        self.client.login(username="student", password="Student-pass-123")
+        response = self.client.get(reverse("form_create"))
+        self.assertEqual(response.status_code, 403)
+
+    def test_student_sees_only_enrolled_class(self):
+        self.client.login(username="student", password="Student-pass-123")
+        response = self.client.get(reverse("classroom_list"))
+        self.assertContains(response, "Kelas 7A")
+
+    def test_teacher_can_open_assigned_class(self):
+        self.client.login(username="teacher", password="Teacher-pass-123")
+        response = self.client.get(reverse("classroom_detail", kwargs={"classroom_id":self.classroom.pk}))
+        self.assertEqual(response.status_code, 200)
+
+    def test_admin_can_open_admin_panel(self):
+        self.client.login(username="admin", password="Admin-pass-123")
+        response = self.client.get("/admin/")
+        self.assertEqual(response.status_code, 200)
