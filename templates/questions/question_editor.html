@@ -1,0 +1,1 @@
+{% extends "base.html" %}{% block content %}<section class="panel narrow"><p class="eyebrow">{{ form_obj.title }}</p><h1>{{ heading }}</h1><form method="post">{% csrf_token %}{{ form.as_p }}<button class="primary">Simpan pertanyaan</button> <a class="button secondary" href="{% url 'form_detail' form_obj.pk %}">Batal</a></form></section>{% endblock %}
