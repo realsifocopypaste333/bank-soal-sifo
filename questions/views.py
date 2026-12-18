@@ -3,10 +3,20 @@ from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.db.models import Count
+from django.http import Http404, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.views.decorators.http import require_POST
-from .forms import FormEditorForm, QuestionEditorForm, PublicResponseForm, SignupForm
-from .models import Answer, Form, Question, Response
+from .forms import FormEditorForm, QuestionEditorForm, PublicResponseForm, SignupForm, AssignmentEditorForm
+from .models import Answer, Form, Question, Response, UserProfile, Classroom, Assignment
+
+def user_role(user):
+    if user.is_superuser:
+        return UserProfile.Role.ADMIN
+    try:
+        return user.profile.role
+    except UserProfile.DoesNotExist:
+        return UserProfile.Role.STUDENT
 
 def signup(request):
     if request.user.is_authenticated:
@@ -14,6 +24,7 @@ def signup(request):
     form = SignupForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         user = form.save()
+        UserProfile.objects.get_or_create(user=user, defaults={"role": UserProfile.Role.STUDENT})
         login(request, user)
         return redirect("dashboard")
     return render(request, "registration/signup.html", {"form": form})
@@ -25,12 +36,110 @@ def home(request):
 
 @login_required
 def dashboard(request):
-    forms = Form.objects.filter(owner=request.user).annotate(response_count=Count("responses"))
-    return render(request, "questions/dashboard.html", {"forms": forms})
+    role = user_role(request.user)
+    if role == UserProfile.Role.ADMIN:
+        forms = Form.objects.annotate(response_count=Count("responses"))
+        classrooms = Classroom.objects.all()
+        assignments = Assignment.objects.all()
+    elif role == UserProfile.Role.TEACHER:
+        forms = Form.objects.filter(owner=request.user).annotate(response_count=Count("responses"))
+        classrooms = Classroom.objects.filter(teachers=request.user) | Classroom.objects.filter(homeroom_teacher=request.user)
+        assignments = Assignment.objects.filter(created_by=request.user)
+    else:
+        forms = Form.objects.none()
+        classrooms = Classroom.objects.filter(enrollments__student=request.user, enrollments__is_active=True).distinct()
+        assignments = Assignment.objects.filter(classroom__in=classrooms, is_published=True)
+    return render(request, "questions/dashboard.html", {"forms": forms, "role": role, "classrooms": classrooms.distinct(), "assignments": assignments})
+
+@login_required
+def classroom_list(request):
+    role = user_role(request.user)
+    if role == UserProfile.Role.ADMIN:
+        classrooms = Classroom.objects.all()
+    elif role == UserProfile.Role.TEACHER:
+        classrooms = Classroom.objects.filter(teachers=request.user) | Classroom.objects.filter(homeroom_teacher=request.user)
+    else:
+        classrooms = Classroom.objects.filter(enrollments__student=request.user, enrollments__is_active=True)
+    return render(request, "questions/classrooms.html", {"classrooms": classrooms.distinct(), "role": role})
+
+@login_required
+def classroom_detail(request, classroom_id):
+    classroom = get_object_or_404(Classroom, pk=classroom_id)
+    role = user_role(request.user)
+    allowed = role == UserProfile.Role.ADMIN or classroom.teachers.filter(pk=request.user.pk).exists() or classroom.homeroom_teacher_id == request.user.pk or classroom.enrollments.filter(student=request.user, is_active=True).exists()
+    if not allowed:
+        return HttpResponseForbidden("Anda tidak memiliki akses ke kelas ini.")
+    assignments = classroom.assignments.all()
+    if role == UserProfile.Role.STUDENT:
+        assignments = assignments.filter(is_published=True)
+    return render(request, "questions/classroom_detail.html", {"classroom": classroom, "assignments": assignments, "role": role})
+
+@login_required
+def assignment_create(request):
+    if user_role(request.user) not in (UserProfile.Role.ADMIN, UserProfile.Role.TEACHER):
+        return HttpResponseForbidden("Hanya guru atau admin yang dapat membuat tugas.")
+    form = AssignmentEditorForm(request.POST or None)
+    if user_role(request.user) == UserProfile.Role.TEACHER:
+        allowed = Classroom.objects.filter(teachers=request.user) | Classroom.objects.filter(homeroom_teacher=request.user)
+        form.fields["classroom"].queryset = allowed.distinct()
+        form.fields["subject"].queryset = form.fields["subject"].queryset.filter(teachers=request.user)
+        form.fields["form"].queryset = Form.objects.filter(owner=request.user)
+    if request.method == "POST" and form.is_valid():
+        obj = form.save(commit=False)
+        obj.created_by = request.user
+        if user_role(request.user) == UserProfile.Role.TEACHER and not obj.classroom.teachers.filter(pk=request.user.pk).exists() and obj.classroom.homeroom_teacher_id != request.user.pk:
+            return HttpResponseForbidden("Kelas ini bukan kelas yang Anda ajar.")
+        obj.save()
+        messages.success(request, "Tugas berhasil dibuat.")
+        return redirect("classroom_detail", classroom_id=obj.classroom_id)
+    return render(request, "questions/assignment_editor.html", {"form": form})
+
+@login_required
+def assignment_detail(request, assignment_id):
+    assignment = get_object_or_404(Assignment, pk=assignment_id, is_published=True)
+    role = user_role(request.user)
+    if role == UserProfile.Role.STUDENT:
+        if not assignment.classroom.enrollments.filter(student=request.user, is_active=True).exists():
+            return HttpResponseForbidden("Anda bukan anggota kelas ini.")
+    elif role == UserProfile.Role.TEACHER and assignment.created_by_id != request.user.pk and not assignment.classroom.teachers.filter(pk=request.user.pk).exists():
+        return HttpResponseForbidden("Anda tidak memiliki akses ke tugas ini.")
+    if assignment.available_from and timezone.now() < assignment.available_from:
+        return HttpResponseForbidden("Tugas belum tersedia.")
+    if role != UserProfile.Role.STUDENT:
+        return render(request, "questions/assignment_detail.html", {"assignment": assignment, "responses": assignment.submissions.select_related("respondent")})
+    previous = assignment.submissions.filter(respondent=request.user).count()
+    if previous >= assignment.max_attempts:
+        return render(request, "questions/assignment_closed.html", {"assignment": assignment, "attempts": previous})
+    if assignment.due_at and timezone.now() > assignment.due_at:
+        return render(request, "questions/assignment_closed.html", {"assignment": assignment, "attempts": previous})
+    questions = list(assignment.form.questions.all())
+    form = PublicResponseForm(request.POST or None, questions=questions)
+    if request.method == "POST" and form.is_valid():
+        score = max_score = 0
+        with transaction.atomic():
+            response = Response.objects.create(form=assignment.form, assignment=assignment, respondent=request.user, respondent_email=request.user.email)
+            for question in questions:
+                value = form.cleaned_data.get(f"q_{question.pk}", "")
+                if hasattr(value, "isoformat"):
+                    value = value.isoformat()
+                Answer.objects.create(response=response, question=question, value=value)
+                if assignment.form.is_quiz and question.correct_answer is not None:
+                    max_score += question.points
+                    if str(value) == str(question.correct_answer):
+                        score += question.points
+            if assignment.form.is_quiz:
+                response.score, response.max_score = score, max_score
+                response.save(update_fields=["score", "max_score"])
+        return render(request, "questions/assignment_submitted.html", {"assignment": assignment, "response": response})
+    return render(request, "questions/assignment_take.html", {"assignment": assignment, "form": form, "attempts_left": assignment.max_attempts - previous})
 
 @login_required
 def form_create(request):
+    if user_role(request.user) == UserProfile.Role.STUDENT:
+        return HttpResponseForbidden("Siswa tidak dapat membuat formulir.")
     form = FormEditorForm(request.POST or None)
+    if user_role(request.user) == UserProfile.Role.TEACHER:
+        form.fields["classroom"].queryset = Classroom.objects.filter(teachers=request.user) | Classroom.objects.filter(homeroom_teacher=request.user)
     if request.method == "POST" and form.is_valid():
         obj = form.save(commit=False)
         obj.owner = request.user
@@ -40,7 +149,10 @@ def form_create(request):
     return render(request, "questions/form_editor.html", {"form": form, "heading": "Buat formulir"})
 
 def owned_form(request, form_id):
-    return get_object_or_404(Form, pk=form_id, owner=request.user)
+    obj = get_object_or_404(Form, pk=form_id)
+    if user_role(request.user) != UserProfile.Role.ADMIN and obj.owner_id != request.user.pk:
+        raise Http404
+    return obj
 
 @login_required
 def form_detail(request, form_id):
@@ -116,7 +228,7 @@ def public_form(request, public_id):
             else:
                 score = max_score = 0
                 with transaction.atomic():
-                    response = Response.objects.create(form=obj, respondent_email=email)
+                    response = Response.objects.create(form=obj, respondent=request.user if request.user.is_authenticated else None, respondent_email=email)
                     for question in questions:
                         value = form.cleaned_data.get(f"q_{question.pk}", "")
                         if hasattr(value, "isoformat"):
