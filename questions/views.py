@@ -72,7 +72,9 @@ def classroom_detail(request, classroom_id):
     assignments = classroom.assignments.all()
     if role == UserProfile.Role.STUDENT:
         assignments = assignments.filter(is_published=True)
-    return render(request, "questions/classroom_detail.html", {"classroom": classroom, "assignments": assignments, "role": role})
+    from django.contrib.auth import get_user_model
+    available_students = get_user_model().objects.filter(profile__role=UserProfile.Role.STUDENT).exclude(pk__in=classroom.students.values_list("pk", flat=True)) if role == UserProfile.Role.ADMIN else []
+    return render(request, "questions/classroom_detail.html", {"classroom": classroom, "assignments": assignments, "role": role, "available_students": available_students})
 
 @login_required
 def assignment_create(request):
