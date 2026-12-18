@@ -98,12 +98,14 @@ def assignment_create(request):
 
 @login_required
 def assignment_detail(request, assignment_id):
-    assignment = get_object_or_404(Assignment, pk=assignment_id, is_published=True)
+    assignment = get_object_or_404(Assignment, pk=assignment_id)
     role = user_role(request.user)
     if role == UserProfile.Role.STUDENT:
+        if not assignment.is_published:
+            raise Http404
         if not assignment.classroom.enrollments.filter(student=request.user, is_active=True).exists():
             return HttpResponseForbidden("Anda bukan anggota kelas ini.")
-    elif role == UserProfile.Role.TEACHER and assignment.created_by_id != request.user.pk and not assignment.classroom.teachers.filter(pk=request.user.pk).exists():
+    elif role == UserProfile.Role.TEACHER and assignment.created_by_id != request.user.pk and not assignment.classroom.teachers.filter(pk=request.user.pk).exists() and assignment.classroom.homeroom_teacher_id != request.user.pk:
         return HttpResponseForbidden("Anda tidak memiliki akses ke tugas ini.")
     if assignment.available_from and timezone.now() < assignment.available_from:
         return HttpResponseForbidden("Tugas belum tersedia.")
