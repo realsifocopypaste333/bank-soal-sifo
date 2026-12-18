@@ -163,27 +163,113 @@ def finish_work(session_id):
         _queue(db,"working_session.finished",session_id,{"finished_at":stamp}); db.commit()
     sync_outboxes(); return {"session_id":session_id,"finished_at":stamp}
 
+def _operation_lock_path():
+    return DB_ROOT / ".orchestrator.lock"
+
+@contextmanager
+def _operation_lock():
+    import fcntl
+    DB_ROOT.mkdir(parents=True, exist_ok=True)
+    with _operation_lock_path().open("a+") as stream:
+        fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+        try: yield
+        finally: fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+def _sqlite_metadata(path):
+    with _db(path) as db:
+        integrity=db.execute("PRAGMA integrity_check").fetchone()[0]
+        fk=[tuple(row) for row in db.execute("PRAGMA foreign_key_check")]
+        if integrity!="ok" or fk: raise OrchestrationError(f"SQLite validation failed for {path.name}: {integrity}; foreign_keys={fk[:5]}")
+        tables={}
+        for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"):
+            tables[table]=db.execute('SELECT COUNT(*) FROM "'+table.replace('"','""')+'"').fetchone()[0]
+        return {"integrity":integrity,"foreign_key_errors":len(fk),"schema":db.execute("PRAGMA user_version").fetchone()[0],"rows":tables}
+
 def snapshot_all_stores():
-    initialize(); stamp=_now(); checkpoint=str(uuid.uuid4()); archive_dir=ROOT/"snapshots"/checkpoint; archive_dir.mkdir(parents=True,exist_ok=False)
-    manifest={"checkpoint_id":checkpoint,"created_at":stamp,"stores":{}}
-    for name,path in (("main",MAIN_DB),("coding",CODING_DB),("working",WORKING_DB)):
-        backup=archive_dir/(name+".sqlite3")
-        with _db(path) as src:
-            dst=sqlite3.connect(backup)
-            try: src.backup(dst)
-            finally: dst.close()
-        with _db(backup) as check:
-            integrity=check.execute("PRAGMA integrity_check").fetchone()[0]
-            if integrity!="ok": raise OrchestrationError(f"{name} snapshot integrity failure: {integrity}")
-            rows={}
-            for (table,) in check.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"):
-                rows[table]=check.execute('SELECT COUNT(*) FROM "'+table.replace('"','""')+'"').fetchone()[0]
-        manifest["stores"][name]={"file":backup.name,"sha256":hashlib.sha256(backup.read_bytes()).hexdigest(),"bytes":backup.stat().st_size,"rows":rows,"integrity":integrity}
-    manifest_path=archive_dir/"manifest.json"; manifest_path.write_text(_json(manifest)+"\n",encoding="utf-8")
-    manifest["manifest_sha256"]=hashlib.sha256(manifest_path.read_bytes()).hexdigest()
-    _ensure_git(MAIN_GIT); cp=MAIN_GIT/"checkpoints"/checkpoint; cp.mkdir(parents=True,exist_ok=True)
-    shutil.copy2(manifest_path,cp/"manifest.json")
-    shutil.copy2(manifest_path,archive_dir/"manifest.json")
-    commit=_git_commit(MAIN_GIT,"Publish complete checkpoint "+checkpoint)
-    with _db(MAIN_DB) as db: db.execute("INSERT INTO checkpoints VALUES(?,?,?,1)",(checkpoint,_json(manifest),stamp)); db.commit()
-    return {"checkpoint_id":checkpoint,"manifest":str(manifest_path.relative_to(settings.BASE_DIR)),"git_commit":commit,"complete":True}
+    initialize()
+    seven_zip=shutil.which("7z") or shutil.which("7zz")
+    if not seven_zip: raise OrchestrationError("7z/7zz is required; install p7zip-full or 7zip before snapshotting.")
+    with _operation_lock():
+        stamp=_now(); checkpoint=str(uuid.uuid4()); archive_dir=ROOT/"snapshots"/checkpoint
+        archive_dir.mkdir(parents=True,exist_ok=False)
+        manifest={"checkpoint_id":checkpoint,"created_at":stamp,"stores":{}}
+        for name,path in (("main",MAIN_DB),("coding",CODING_DB),("working",WORKING_DB)):
+            backup=archive_dir/(name+".sqlite3")
+            with _db(path) as source:
+                destination=sqlite3.connect(backup)
+                try: source.backup(destination)
+                finally: destination.close()
+            meta=_sqlite_metadata(backup)
+            manifest["stores"][name]={"file":backup.name,"sha256":hashlib.sha256(backup.read_bytes()).hexdigest(),"bytes":backup.stat().st_size,**meta}
+        manifest_path=archive_dir/"manifest.json"
+        manifest_path.write_text(_json(manifest)+"\\n",encoding="utf-8")
+        archive=archive_dir/"checkpoint.7z"
+        subprocess.run([seven_zip,"a","-t7z","-mx=5",str(archive),str(archive_dir/"main.sqlite3"),str(archive_dir/"coding.sqlite3"),str(archive_dir/"working.sqlite3"),str(manifest_path)],check=True,capture_output=True,text=True)
+        subprocess.run([seven_zip,"t",str(archive)],check=True,capture_output=True,text=True)
+        archive_hash=hashlib.sha256(archive.read_bytes()).hexdigest()
+        manifest["archive"]={"file":archive.name,"sha256":archive_hash,"bytes":archive.stat().st_size}
+        manifest_path.write_text(_json(manifest)+"\\n",encoding="utf-8")
+        # Rebuild archive so it contains the final manifest including archive hash.
+        subprocess.run([seven_zip,"a","-t7z","-mx=5",str(archive),str(manifest_path)],check=True,capture_output=True,text=True)
+        subprocess.run([seven_zip,"t",str(archive)],check=True,capture_output=True,text=True)
+        archive_hash=hashlib.sha256(archive.read_bytes()).hexdigest()
+        manifest["archive"]["sha256"]=archive_hash; manifest["archive"]["bytes"]=archive.stat().st_size
+        manifest_path.write_text(_json(manifest)+"\\n",encoding="utf-8")
+        _ensure_git(MAIN_GIT)
+        checkpoint_vault=MAIN_GIT/"checkpoints"/checkpoint
+        checkpoint_vault.mkdir(parents=True,exist_ok=True)
+        shutil.copy2(archive,checkpoint_vault/"checkpoint.7z")
+        shutil.copy2(manifest_path,checkpoint_vault/"manifest.json")
+        commit=_git_commit(MAIN_GIT,"Publish verified three-store checkpoint "+checkpoint)
+        with _db(MAIN_DB) as db:
+            db.execute("INSERT INTO checkpoints VALUES(?,?,?,1)",(checkpoint,_json(manifest),stamp)); db.commit()
+        return {"checkpoint_id":checkpoint,"archive":str(archive.relative_to(settings.BASE_DIR)),"archive_sha256":archive_hash,"git_commit":commit,"complete":True}
+
+def restore_all_stores(checkpoint_id):
+    seven_zip=shutil.which("7z") or shutil.which("7zz")
+    if not seven_zip: raise OrchestrationError("7z/7zz is required for restore.")
+    if not checkpoint_id or any(ch not in "0123456789abcdef-" for ch in checkpoint_id.lower()): raise OrchestrationError("Invalid checkpoint id.")
+    archive=MAIN_GIT/"checkpoints"/checkpoint_id/"checkpoint.7z"
+    manifest_file=MAIN_GIT/"checkpoints"/checkpoint_id/"manifest.json"
+    if not archive.is_file() or not manifest_file.is_file(): raise OrchestrationError("Checkpoint archive or manifest is missing.")
+    with _operation_lock():
+        manifest=json.loads(manifest_file.read_text(encoding="utf-8"))
+        if manifest.get("checkpoint_id")!=checkpoint_id or set(manifest.get("stores",{}))!={"main","coding","working"}: raise OrchestrationError("Checkpoint manifest is incomplete or mismatched.")
+        if hashlib.sha256(archive.read_bytes()).hexdigest()!=manifest.get("archive",{}).get("sha256"): raise OrchestrationError("Checkpoint archive SHA-256 mismatch.")
+        subprocess.run([seven_zip,"t",str(archive)],check=True,capture_output=True,text=True)
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="sifo-restore-") as tmp:
+            subprocess.run([seven_zip,"x","-y",f"-o{tmp}",str(archive)],check=True,capture_output=True,text=True)
+            staged={}
+            for name in ("main","coding","working"):
+                meta=manifest["stores"][name]; candidate=Path(tmp)/meta["file"]
+                if not candidate.is_file() or hashlib.sha256(candidate.read_bytes()).hexdigest()!=meta["sha256"]: raise OrchestrationError(f"{name} snapshot hash mismatch.")
+                observed=_sqlite_metadata(candidate)
+                if observed["schema"]!=meta["schema"] or observed["rows"]!=meta["rows"] or observed["integrity"]!="ok" or observed["foreign_key_errors"]: raise OrchestrationError(f"{name} snapshot metadata validation failed.")
+                staged[name]=candidate
+            # Preserve all current stores before changing any live path.
+            recovery=ROOT/"recovery-backups"/_now().replace(":","-")
+            recovery.mkdir(parents=True,exist_ok=False)
+            live={"main":MAIN_DB,"coding":CODING_DB,"working":WORKING_DB}
+            for name,path in live.items():
+                if path.exists():
+                    with _db(path) as old:
+                        backup=sqlite3.connect(recovery/(name+".sqlite3"))
+                        try: old.backup(backup)
+                        finally: backup.close()
+            replaced=[]
+            try:
+                for name,path in live.items():
+                    for suffix in ("-wal","-shm"):
+                        side=Path(str(path)+suffix)
+                        if side.exists(): side.unlink()
+                    temp_target=path.with_suffix(path.suffix+".restore.tmp")
+                    shutil.copy2(staged[name],temp_target)
+                    os.replace(temp_target,path); replaced.append(name)
+                for name,path in live.items(): _sqlite_metadata(path)
+            except Exception:
+                for name in replaced:
+                    backup=recovery/(name+".sqlite3")
+                    if backup.exists(): os.replace(backup,live[name])
+                raise
+        return {"checkpoint_id":checkpoint_id,"restored":True,"recovery_backup":str(recovery.relative_to(settings.BASE_DIR))}
