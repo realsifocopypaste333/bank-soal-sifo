@@ -11,7 +11,7 @@ from .forms import FormEditorForm, QuestionEditorForm, PublicResponseForm, Signu
 from .models import Answer, Form, Question, Response, UserProfile, Classroom, Assignment
 
 def user_role(user):
-    if user.is_superuser:
+    if user.is_superuser or user.is_staff:
         return UserProfile.Role.ADMIN
     try:
         return user.profile.role
