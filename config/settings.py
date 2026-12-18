@@ -85,3 +85,8 @@ if not DEBUG:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     X_FRAME_OPTIONS = "DENY"
+
+# Local protected media storage. Listening audio is served only through an access-checked view.
+MEDIA_URL = "/media/"
+MEDIA_ROOT = BASE_DIR / "var" / "media"
+SIFO_TTS_VOICE_DIR = Path(os.getenv("SIFO_TTS_VOICE_DIR", str(BASE_DIR / "models" / "piper"))).resolve()
