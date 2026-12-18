@@ -1,12 +1,22 @@
 from django.contrib import messages
+from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.db.models import Count
-from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
-from .forms import FormEditorForm, QuestionEditorForm, PublicResponseForm
+from .forms import FormEditorForm, QuestionEditorForm, PublicResponseForm, SignupForm
 from .models import Answer, Form, Question, Response
+
+def signup(request):
+    if request.user.is_authenticated:
+        return redirect("dashboard")
+    form = SignupForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        user = form.save()
+        login(request, user)
+        return redirect("dashboard")
+    return render(request, "registration/signup.html", {"form": form})
 
 def home(request):
     if request.user.is_authenticated:
@@ -109,6 +119,8 @@ def public_form(request, public_id):
                     response = Response.objects.create(form=obj, respondent_email=email)
                     for question in questions:
                         value = form.cleaned_data.get(f"q_{question.pk}", "")
+                        if hasattr(value, "isoformat"):
+                            value = value.isoformat()
                         Answer.objects.create(response=response, question=question, value=value)
                         if obj.is_quiz and question.correct_answer is not None:
                             max_score += question.points
