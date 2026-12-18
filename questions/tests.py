@@ -2,6 +2,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.core.files.uploadedfile import SimpleUploadedFile
 import tempfile
+from urllib.parse import parse_qs, urlparse
 from django.urls import reverse
 from .models import Form, Question, Response, Answer, UserProfile, Classroom, Subject, Enrollment, Assignment, ListeningPassage, ListeningPlayback
 
@@ -160,6 +161,10 @@ class EducationAccessTests(TestCase):
             ranged.close()
             playback = ListeningPlayback.objects.get(passage=passage, assignment=assignment, student=self.student)
             self.assertEqual(playback.plays, 1)
+            token = parse_qs(urlparse(audio_url).query)["token"][0]
+            finish_url = reverse("listening_finish", kwargs={"assignment_id": assignment.pk, "passage_id": passage.pk})
+            self.assertEqual(self.client.post(finish_url, {"token": token}).status_code, 200)
+            self.assertEqual(self.client.get(audio_url).status_code, 403)
             second_start = self.client.post(start_url)
             self.assertEqual(second_start.status_code, 200)
             third_start = self.client.post(start_url)
