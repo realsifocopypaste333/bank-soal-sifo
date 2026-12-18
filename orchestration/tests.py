@@ -47,3 +47,14 @@ class ThreeStoreOrchestrationTests(SimpleTestCase):
         with self.assertRaises(go.OrchestrationError):
             go.record_file_change(session["session_id"], "../outside.txt")
 
+
+    def test_status_never_silently_recreates_a_missing_store(self):
+        go.initialize()
+        go.CODING_DB.unlink()
+        result = go.status()
+        self.assertFalse(result["healthy"])
+        self.assertFalse(result["stores"]["coding"]["exists"])
+        self.assertFalse(go.CODING_DB.exists())
+        with self.assertRaises(go.OrchestrationError):
+            go.sync_outboxes()
+        self.assertFalse(go.CODING_DB.exists())
