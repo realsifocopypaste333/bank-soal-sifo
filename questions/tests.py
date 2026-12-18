@@ -1,7 +1,9 @@
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
+from django.core.files.uploadedfile import SimpleUploadedFile
+import tempfile
 from django.urls import reverse
-from .models import Form, Question, Response, Answer, UserProfile, Classroom, Subject, Enrollment, Assignment
+from .models import Form, Question, Response, Answer, UserProfile, Classroom, Subject, Enrollment, Assignment, ListeningPassage, ListeningPlayback
 
 User = get_user_model()
 
@@ -133,3 +135,45 @@ class EducationAccessTests(TestCase):
         result = Response.objects.latest("submitted_at")
         self.assertEqual(result.max_score, 0)
         self.assertIsNone(result.passed)
+
+    def test_listening_audio_replay_limit_is_enforced_server_side(self):
+        listening_form = Form.objects.create(owner=self.teacher, title="English Listening")
+        assignment = Assignment.objects.create(
+            title="Listening test", classroom=self.classroom, subject=self.subject,
+            form=listening_form, created_by=self.teacher, is_published=True, max_attempts=1,
+        )
+        with tempfile.TemporaryDirectory() as media_root, override_settings(MEDIA_ROOT=media_root):
+            passage = ListeningPassage.objects.create(
+                form=listening_form, title="At the station", locale="en_GB",
+                max_plays=2, created_by=self.teacher,
+                audio=SimpleUploadedFile("sample.wav", b"RIFF" + b"0" * 64, content_type="audio/wav"),
+            )
+            self.client.login(username="student", password="Student-pass-123")
+            url = reverse("listening_audio", kwargs={"assignment_id": assignment.pk, "passage_id": passage.pk})
+            first = self.client.get(url)
+            self.assertEqual(first.status_code, 200)
+            first.close()
+            second = self.client.get(url)
+            self.assertEqual(second.status_code, 200)
+            second.close()
+            third = self.client.get(url)
+            self.assertEqual(third.status_code, 429)
+            playback = ListeningPlayback.objects.get(passage=passage, assignment=assignment, student=self.student)
+            self.assertEqual(playback.plays, 2)
+
+    def test_unenrolled_student_cannot_fetch_listening_audio(self):
+        listening_form = Form.objects.create(owner=self.teacher, title="Restricted audio")
+        assignment = Assignment.objects.create(
+            title="Restricted listening", classroom=self.classroom, subject=self.subject,
+            form=listening_form, created_by=self.teacher, is_published=True,
+        )
+        outsider = User.objects.create_user(username="outsider", password="Outsider-pass-123")
+        UserProfile.objects.create(user=outsider, role=UserProfile.Role.STUDENT)
+        with tempfile.TemporaryDirectory() as media_root, override_settings(MEDIA_ROOT=media_root):
+            passage = ListeningPassage.objects.create(
+                form=listening_form, title="Private passage", created_by=self.teacher,
+                audio=SimpleUploadedFile("sample.wav", b"RIFF" + b"0" * 64, content_type="audio/wav"),
+            )
+            self.client.login(username="outsider", password="Outsider-pass-123")
+            url = reverse("listening_audio", kwargs={"assignment_id": assignment.pk, "passage_id": passage.pk})
+            self.assertEqual(self.client.get(url).status_code, 403)
