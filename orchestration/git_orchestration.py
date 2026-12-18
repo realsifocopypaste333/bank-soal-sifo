@@ -46,6 +46,9 @@ SCHEMAS = {
 
 def _init_one(name,path):
     with _db(path) as db:
+        current = db.execute("PRAGMA user_version").fetchone()[0]
+        if current > 1:
+            raise OrchestrationError(f"{path.name} schema {current} is newer than this application supports.")
         db.executescript(SCHEMAS[name])
         db.execute("PRAGMA user_version=1")
         db.commit()
@@ -106,6 +109,9 @@ def _display_path(path):
 def status():
     stores={}
     for name,path in (("main",MAIN_DB),("coding",CODING_DB),("working",WORKING_DB)):
+        if not path.is_file():
+            stores[name] = {"path": _display_path(path), "exists": False, "error": "required store is missing"}
+            continue
         try:
             with _db(path) as db:
                 integrity=db.execute("PRAGMA integrity_check").fetchone()[0]
@@ -191,7 +197,10 @@ def _sqlite_metadata(path):
         return {"integrity":integrity,"foreign_key_errors":len(fk),"schema":db.execute("PRAGMA user_version").fetchone()[0],"rows":tables}
 
 def snapshot_all_stores():
-    initialize()
+    initialize_stores_only()
+    health = status()
+    if not health["healthy"]:
+        raise OrchestrationError("Cannot snapshot: one or more orchestration stores are unhealthy.")
     seven_zip=shutil.which("7z") or shutil.which("7zz")
     if not seven_zip: raise OrchestrationError("7z/7zz is required; install p7zip-full or 7zip before snapshotting.")
     with _operation_lock():
