@@ -1,5 +1,13 @@
 from django import forms
+from django.contrib.auth.forms import UserCreationForm
+from django.contrib.auth import get_user_model
 from .models import Form, Question
+
+class SignupForm(UserCreationForm):
+    email = forms.EmailField(required=True)
+    class Meta(UserCreationForm.Meta):
+        model = get_user_model()
+        fields = ("username", "email")
 
 class FormEditorForm(forms.ModelForm):
     class Meta:
@@ -8,23 +16,17 @@ class FormEditorForm(forms.ModelForm):
         widgets = {"description": forms.Textarea(attrs={"rows": 3})}
 
 class QuestionEditorForm(forms.ModelForm):
-    options_text = forms.CharField(
-        required=False, label="Pilihan (satu pilihan per baris)",
-        widget=forms.Textarea(attrs={"rows": 4, "placeholder": "Pilihan A\nPilihan B\nPilihan C"}),
-    )
+    options_text = forms.CharField(required=False, label="Pilihan (satu pilihan per baris)", widget=forms.Textarea(attrs={"rows": 4, "placeholder": "Pilihan A\nPilihan B\nPilihan C"}))
     correct_answer_text = forms.CharField(required=False, label="Jawaban benar (opsional)")
-
     class Meta:
         model = Question
         fields = ["title", "description", "kind", "required", "position", "points"]
-    
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if self.instance and self.instance.pk:
             self.fields["options_text"].initial = "\n".join(self.instance.options or [])
             if self.instance.correct_answer is not None:
                 self.fields["correct_answer_text"].initial = str(self.instance.correct_answer)
-
     def save(self, commit=True):
         obj = super().save(commit=False)
         obj.options = [line.strip() for line in self.cleaned_data["options_text"].splitlines() if line.strip()]
@@ -38,8 +40,7 @@ class PublicResponseForm(forms.Form):
     def __init__(self, *args, questions, **kwargs):
         super().__init__(*args, **kwargs)
         for question in questions:
-            common = {"required": question.required, "label": question.title,
-                      "help_text": question.description}
+            common = {"required": question.required, "label": question.title, "help_text": question.description}
             name = f"q_{question.pk}"
             if question.kind == Question.Kind.SHORT:
                 field = forms.CharField(max_length=2000, widget=forms.TextInput(attrs={"placeholder": "Jawaban Anda"}), **common)
