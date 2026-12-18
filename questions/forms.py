@@ -41,6 +41,16 @@ class AssignmentEditorForm(forms.ModelForm):
         model = Assignment
         fields = ["title", "instructions", "classroom", "subject", "form", "available_from", "due_at", "max_attempts", "is_published"]
         widgets = {"available_from": forms.DateTimeInput(attrs={"type": "datetime-local"}), "due_at": forms.DateTimeInput(attrs={"type": "datetime-local"})}
+    def clean(self):
+        cleaned = super().clean()
+        classroom, subject, form_obj = cleaned.get("classroom"), cleaned.get("subject"), cleaned.get("form")
+        if classroom and subject and not classroom.subjects.filter(pk=subject.pk).exists():
+            self.add_error("subject", "Mata pelajaran ini belum ditambahkan ke kelas yang dipilih.")
+        if form_obj and classroom and form_obj.classroom_id and form_obj.classroom_id != classroom.pk:
+            self.add_error("form", "Formulir ini terhubung ke kelas lain.")
+        if form_obj and subject and form_obj.subject_id and form_obj.subject_id != subject.pk:
+            self.add_error("form", "Formulir ini terhubung ke mata pelajaran lain.")
+        return cleaned
 
 class PublicResponseForm(forms.Form):
     def __init__(self, *args, questions, **kwargs):
