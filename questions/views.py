@@ -7,8 +7,8 @@ from django.http import Http404, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
-from .forms import FormEditorForm, QuestionEditorForm, PublicResponseForm, SignupForm, AssignmentEditorForm
-from .models import Answer, Form, Question, Response, UserProfile, Classroom, Assignment
+from .forms import FormEditorForm, QuestionEditorForm, PublicResponseForm, SignupForm, AssignmentEditorForm, ClassroomSetupForm, SubjectSetupForm
+from .models import Answer, Form, Question, Response, UserProfile, Classroom, Assignment, Subject, Enrollment
 
 def user_role(user):
     if user.is_superuser or user.is_staff:
@@ -249,3 +249,50 @@ def public_form(request, public_id):
 
 def thank_you(request, public_id):
     return render(request, "questions/thank_you.html")
+
+@login_required
+def academic_manage(request):
+    if user_role(request.user) != UserProfile.Role.ADMIN:
+        return HttpResponseForbidden("Hanya administrator yang dapat mengelola data akademik.")
+    return render(request, "questions/academic_manage.html", {
+        "classrooms": Classroom.objects.all(),
+        "subjects": Subject.objects.all(),
+    })
+
+@login_required
+def classroom_create(request):
+    if user_role(request.user) != UserProfile.Role.ADMIN:
+        return HttpResponseForbidden("Hanya administrator yang dapat membuat kelas.")
+    form = ClassroomSetupForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        classroom = form.save()
+        messages.success(request, "Kelas berhasil dibuat.")
+        return redirect("classroom_detail", classroom_id=classroom.pk)
+    return render(request, "questions/academic_editor.html", {"form": form, "heading": "Buat kelas"})
+
+@login_required
+def subject_create(request):
+    if user_role(request.user) != UserProfile.Role.ADMIN:
+        return HttpResponseForbidden("Hanya administrator yang dapat membuat mata pelajaran.")
+    form = SubjectSetupForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        subject = form.save()
+        messages.success(request, "Mata pelajaran berhasil dibuat.")
+        return redirect("academic_manage")
+    return render(request, "questions/academic_editor.html", {"form": form, "heading": "Buat mata pelajaran"})
+
+@login_required
+@require_POST
+def classroom_enroll(request, classroom_id):
+    if user_role(request.user) != UserProfile.Role.ADMIN:
+        return HttpResponseForbidden("Hanya administrator yang dapat mendaftarkan siswa.")
+    classroom = get_object_or_404(Classroom, pk=classroom_id)
+    from django.contrib.auth import get_user_model
+    student_ids = request.POST.getlist("students")
+    students = get_user_model().objects.filter(pk__in=student_ids, profile__role=UserProfile.Role.STUDENT)
+    added = 0
+    for student in students:
+        _, created = Enrollment.objects.get_or_create(classroom=classroom, student=student)
+        added += int(created)
+    messages.success(request, f"{added} siswa berhasil ditambahkan ke kelas.")
+    return redirect("classroom_detail", classroom_id=classroom.pk)
