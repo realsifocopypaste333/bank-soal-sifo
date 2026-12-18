@@ -29,6 +29,20 @@ class QuestionEditorForm(forms.ModelForm):
             answer = self.instance.correct_answer
             if answer is not None:
                 self.fields["correct_answer_text"].initial = "\\n".join(answer) if isinstance(answer, list) else str(answer)
+    def clean(self):
+        cleaned = super().clean()
+        kind = cleaned.get("kind")
+        options = [line.strip() for line in (cleaned.get("options_text") or "").splitlines() if line.strip()]
+        answer_lines = [line.strip() for line in (cleaned.get("correct_answer_text") or "").splitlines() if line.strip()]
+        if kind in (Question.Kind.MULTIPLE, Question.Kind.DROPDOWN, Question.Kind.CHECKBOXES) and len(options) < 2:
+            self.add_error("options_text", "Tambahkan setidaknya dua pilihan.")
+        if kind == Question.Kind.TRUE_FALSE and answer_lines and answer_lines[0].lower() not in ("true", "false", "benar", "salah"):
+            self.add_error("correct_answer_text", "Jawaban benar/salah harus true atau false.")
+        if kind in (Question.Kind.MULTIPLE, Question.Kind.DROPDOWN) and answer_lines and answer_lines[0] not in options:
+            self.add_error("correct_answer_text", "Jawaban benar harus sama dengan salah satu pilihan.")
+        if kind == Question.Kind.CHECKBOXES and any(answer not in options for answer in answer_lines):
+            self.add_error("correct_answer_text", "Semua jawaban benar harus berasal dari pilihan yang tersedia.")
+        return cleaned
     def save(self, commit=True):
         obj = super().save(commit=False)
         obj.options = [line.strip() for line in self.cleaned_data["options_text"].splitlines() if line.strip()]
