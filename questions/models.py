@@ -1,5 +1,6 @@
 import uuid
 from django.conf import settings
+from django.core.validators import MaxValueValidator
 from django.db import models
 from django.urls import reverse
 
@@ -13,16 +14,14 @@ class UserProfile(models.Model):
     display_name = models.CharField(max_length=150, blank=True)
     student_number = models.CharField(max_length=40, blank=True)
     teacher_number = models.CharField(max_length=40, blank=True)
-    def __str__(self):
-        return f"{self.user.username} ({self.get_role_display()})"
+    def __str__(self): return f"{self.user.username} ({self.get_role_display()})"
 
 class Subject(models.Model):
     name = models.CharField(max_length=120, unique=True)
     code = models.CharField(max_length=20, blank=True)
     description = models.TextField(blank=True)
     teachers = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="teaching_subjects")
-    def __str__(self):
-        return self.name
+    def __str__(self): return self.name
 
 class Classroom(models.Model):
     name = models.CharField(max_length=120)
@@ -35,8 +34,7 @@ class Classroom(models.Model):
     students = models.ManyToManyField(settings.AUTH_USER_MODEL, through="Enrollment", related_name="enrolled_classrooms", blank=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
-    def __str__(self):
-        return f"{self.name} ({self.academic_year})" if self.academic_year else self.name
+    def __str__(self): return f"{self.name} ({self.academic_year})" if self.academic_year else self.name
 
 class Enrollment(models.Model):
     classroom = models.ForeignKey(Classroom, on_delete=models.CASCADE, related_name="enrollments")
@@ -45,8 +43,7 @@ class Enrollment(models.Model):
     is_active = models.BooleanField(default=True)
     class Meta:
         constraints = [models.UniqueConstraint(fields=["classroom", "student"], name="unique_classroom_student")]
-    def __str__(self):
-        return f"{self.student} - {self.classroom}"
+    def __str__(self): return f"{self.student} - {self.classroom}"
 
 class Form(models.Model):
     title = models.CharField(max_length=200, default="Formulir tanpa judul")
@@ -59,14 +56,14 @@ class Form(models.Model):
     is_quiz = models.BooleanField(default=False)
     collect_email = models.BooleanField(default=False)
     allow_multiple_responses = models.BooleanField(default=True)
+    shuffle_questions = models.BooleanField(default=False)
+    show_results = models.BooleanField(default=True)
+    pass_mark = models.PositiveSmallIntegerField(default=0, validators=[MaxValueValidator(100)])
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-    class Meta:
-        ordering = ["-updated_at"]
-    def __str__(self):
-        return self.title
-    def get_public_url(self):
-        return reverse("public_form", kwargs={"public_id": self.public_id})
+    class Meta: ordering = ["-updated_at"]
+    def __str__(self): return self.title
+    def get_public_url(self): return reverse("public_form", kwargs={"public_id": self.public_id})
 
 class Question(models.Model):
     class Kind(models.TextChoices):
@@ -77,19 +74,22 @@ class Question(models.Model):
         DROPDOWN = "dropdown", "Dropdown"
         SCALE = "scale", "Skala linear"
         DATE = "date", "Tanggal"
+        TRUE_FALSE = "true_false", "Benar / Salah"
+        ESSAY = "essay", "Esai (dinilai guru)"
+        FILL_BLANK = "fill_blank", "Isian singkat"
     form = models.ForeignKey(Form, on_delete=models.CASCADE, related_name="questions")
     title = models.CharField(max_length=500)
     kind = models.CharField(max_length=20, choices=Kind.choices, default=Kind.SHORT)
     description = models.CharField(max_length=500, blank=True)
+    category = models.CharField(max_length=100, blank=True)
+    explanation = models.TextField(blank=True)
     options = models.JSONField(default=list, blank=True)
     required = models.BooleanField(default=False)
     position = models.PositiveIntegerField(default=0)
     points = models.PositiveIntegerField(default=1)
     correct_answer = models.JSONField(null=True, blank=True)
-    class Meta:
-        ordering = ["position", "id"]
-    def __str__(self):
-        return self.title
+    class Meta: ordering = ["position", "id"]
+    def __str__(self): return self.title
 
 class Assignment(models.Model):
     title = models.CharField(max_length=200)
@@ -103,8 +103,7 @@ class Assignment(models.Model):
     is_published = models.BooleanField(default=False)
     max_attempts = models.PositiveSmallIntegerField(default=1)
     created_at = models.DateTimeField(auto_now_add=True)
-    def __str__(self):
-        return self.title
+    def __str__(self): return self.title
 
 class Response(models.Model):
     form = models.ForeignKey(Form, on_delete=models.CASCADE, related_name="responses")
@@ -114,8 +113,8 @@ class Response(models.Model):
     submitted_at = models.DateTimeField(auto_now_add=True)
     score = models.PositiveIntegerField(null=True, blank=True)
     max_score = models.PositiveIntegerField(null=True, blank=True)
-    class Meta:
-        ordering = ["-submitted_at"]
+    passed = models.BooleanField(null=True, blank=True)
+    class Meta: ordering = ["-submitted_at"]
 
 class Answer(models.Model):
     response = models.ForeignKey(Response, on_delete=models.CASCADE, related_name="answers")
