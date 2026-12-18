@@ -204,6 +204,24 @@ def listening_start(request, assignment_id, passage_id):
 
 
 @login_required
+@require_POST
+def listening_finish(request, assignment_id, passage_id):
+    assignment, denied = _authorized_listening_assignment(request, assignment_id)
+    if denied:
+        return denied
+    passage = get_object_or_404(ListeningPassage, pk=passage_id, form=assignment.form)
+    if user_role(request.user) == UserProfile.Role.STUDENT:
+        try:
+            token = uuid.UUID(request.POST.get("token", ""))
+        except (ValueError, TypeError, AttributeError):
+            return HttpResponseForbidden("Token pemutaran tidak valid.")
+        ListeningPlayback.objects.filter(
+            passage=passage, assignment=assignment, student=request.user, active_token=token
+        ).update(active_token=None, token_expires_at=None)
+    return JsonResponse({"finished": True})
+
+
+@login_required
 def listening_audio(request, assignment_id, passage_id):
     assignment, denied = _authorized_listening_assignment(request, assignment_id)
     if denied:
