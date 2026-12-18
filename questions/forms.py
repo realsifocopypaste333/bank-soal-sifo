@@ -36,6 +36,18 @@ class QuestionEditorForm(forms.ModelForm):
             obj.save()
         return obj
 
+class ClassroomSetupForm(forms.ModelForm):
+    class Meta:
+        model = Classroom
+        fields = ["name", "code", "academic_year", "description", "homeroom_teacher", "teachers", "subjects", "is_active"]
+        widgets = {"description": forms.Textarea(attrs={"rows": 3})}
+
+class SubjectSetupForm(forms.ModelForm):
+    class Meta:
+        model = Subject
+        fields = ["name", "code", "description", "teachers"]
+        widgets = {"description": forms.Textarea(attrs={"rows": 3})}
+
 class AssignmentEditorForm(forms.ModelForm):
     class Meta:
         model = Assignment
