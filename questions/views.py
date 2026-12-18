@@ -7,8 +7,32 @@ from django.http import Http404, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
+import random
 from .forms import FormEditorForm, QuestionEditorForm, PublicResponseForm, SignupForm, AssignmentEditorForm, ClassroomSetupForm, SubjectSetupForm
 from .models import Answer, Form, Question, Response, UserProfile, Classroom, Assignment, Subject, Enrollment
+
+
+def grade_submission(form_obj, response, questions, cleaned_data):
+    score = max_score = 0
+    for question in questions:
+        value = cleaned_data.get(f"q_{question.pk}", "")
+        if hasattr(value, "isoformat"):
+            value = value.isoformat()
+        Answer.objects.create(response=response, question=question, value=value)
+        if form_obj.is_quiz and question.correct_answer is not None and question.kind != Question.Kind.ESSAY:
+            max_score += question.points
+            expected = question.correct_answer
+            if isinstance(value, list) or isinstance(expected, list):
+                correct = sorted(map(str, value if isinstance(value, list) else [value])) == sorted(map(str, expected if isinstance(expected, list) else [expected]))
+            else:
+                correct = str(value).strip().casefold() == str(expected).strip().casefold()
+            if correct:
+                score += question.points
+    if form_obj.is_quiz:
+        response.score, response.max_score = score, max_score
+        response.passed = (score * 100 >= form_obj.pass_mark * max_score) if max_score else None
+        response.save(update_fields=["score", "max_score", "passed"])
+    return response
 
 def user_role(user):
     if user.is_superuser or user.is_staff:
@@ -117,24 +141,15 @@ def assignment_detail(request, assignment_id):
     if assignment.due_at and timezone.now() > assignment.due_at:
         return render(request, "questions/assignment_closed.html", {"assignment": assignment, "attempts": previous})
     questions = list(assignment.form.questions.all())
+    if assignment.form.shuffle_questions:
+        random.SystemRandom().shuffle(questions)
     form = PublicResponseForm(request.POST or None, questions=questions)
     if request.method == "POST" and form.is_valid():
         score = max_score = 0
         with transaction.atomic():
             response = Response.objects.create(form=assignment.form, assignment=assignment, respondent=request.user, respondent_email=request.user.email)
-            for question in questions:
-                value = form.cleaned_data.get(f"q_{question.pk}", "")
-                if hasattr(value, "isoformat"):
-                    value = value.isoformat()
-                Answer.objects.create(response=response, question=question, value=value)
-                if assignment.form.is_quiz and question.correct_answer is not None:
-                    max_score += question.points
-                    if str(value) == str(question.correct_answer):
-                        score += question.points
-            if assignment.form.is_quiz:
-                response.score, response.max_score = score, max_score
-                response.save(update_fields=["score", "max_score"])
-        return render(request, "questions/assignment_submitted.html", {"assignment": assignment, "response": response})
+            grade_submission(assignment.form, response, questions, form.cleaned_data)
+        return render(request, "questions/assignment_submitted.html", {"assignment": assignment, "response": response, "show_results": assignment.form.show_results})
     return render(request, "questions/assignment_take.html", {"assignment": assignment, "form": form, "attempts_left": assignment.max_attempts - previous})
 
 @login_required
@@ -224,6 +239,8 @@ def response_list(request, form_id):
 def public_form(request, public_id):
     obj = get_object_or_404(Form, public_id=public_id, is_published=True)
     questions = list(obj.questions.all())
+    if obj.shuffle_questions:
+        random.SystemRandom().shuffle(questions)
     if request.method == "POST":
         form = PublicResponseForm(request.POST, questions=questions)
         if form.is_valid():
@@ -234,19 +251,8 @@ def public_form(request, public_id):
                 score = max_score = 0
                 with transaction.atomic():
                     response = Response.objects.create(form=obj, respondent=request.user if request.user.is_authenticated else None, respondent_email=email)
-                    for question in questions:
-                        value = form.cleaned_data.get(f"q_{question.pk}", "")
-                        if hasattr(value, "isoformat"):
-                            value = value.isoformat()
-                        Answer.objects.create(response=response, question=question, value=value)
-                        if obj.is_quiz and question.correct_answer is not None:
-                            max_score += question.points
-                            if str(value) == str(question.correct_answer):
-                                score += question.points
-                    if obj.is_quiz:
-                        response.score, response.max_score = score, max_score
-                        response.save(update_fields=["score", "max_score"])
-                return redirect("thank_you", public_id=obj.public_id)
+                    grade_submission(obj, response, questions, form.cleaned_data)
+                return render(request, "questions/public_submitted.html", {"form_obj": obj, "response": response, "show_results": obj.show_results})
     else:
         form = PublicResponseForm(questions=questions)
     return render(request, "questions/public_form.html", {"form_obj": obj, "form": form})
