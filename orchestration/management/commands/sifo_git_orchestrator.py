@@ -23,10 +23,11 @@ class Command(BaseCommand):
     def handle(self, *args, **o):
         try:
             action=o["action"]
-            if action in {"init","check","status"}:
-                initialize()
-                result=status()
-                if action=="check" and not result["healthy"]:
+            if action == "init":
+                result = initialize()
+            elif action in {"check", "status"}:
+                result = status()
+                if action == "check" and not result["healthy"]:
                     raise OrchestrationError("One or more stores failed validation.")
             elif action=="sync": result=sync_outboxes()
             elif action=="snapshot-all": result=snapshot_all_stores()
@@ -39,7 +40,10 @@ class Command(BaseCommand):
             elif action=="finish-work": result=finish_work(o["session"])
             else:
                 if not 3 <= o["interval"] <= 300: raise OrchestrationError("interval must be 3..300 seconds")
-                initialize()
+                from orchestration.git_orchestration import initialize_stores_only, status
+                initialize_stores_only()
+                if not status()["healthy"]:
+                    raise OrchestrationError("Orchestration stores are not healthy; run the explicit init/check steps.")
                 last_snapshot = time.monotonic()
                 while True:
                     sync_outboxes()
