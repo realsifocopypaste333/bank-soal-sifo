@@ -2,14 +2,14 @@ from django.contrib import messages
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.db.models import Count
-from django.http import Http404, HttpResponseForbidden
+from django.db.models import Count, F
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 import random
 from .forms import FormEditorForm, QuestionEditorForm, PublicResponseForm, SignupForm, AssignmentEditorForm, ClassroomSetupForm, SubjectSetupForm
-from .models import Answer, Form, Question, Response, UserProfile, Classroom, Assignment, Subject, Enrollment
+from .models import Answer, Form, Question, Response, UserProfile, Classroom, Assignment, Subject, Enrollment, ListeningPassage, ListeningPlayback
 
 
 def grade_submission(form_obj, response, questions, cleaned_data):
@@ -149,8 +149,37 @@ def assignment_detail(request, assignment_id):
         with transaction.atomic():
             response = Response.objects.create(form=assignment.form, assignment=assignment, respondent=request.user, respondent_email=request.user.email)
             grade_submission(assignment.form, response, questions, form.cleaned_data)
-        return render(request, "questions/assignment_submitted.html", {"assignment": assignment, "response": response, "show_results": assignment.form.show_results})
-    return render(request, "questions/assignment_take.html", {"assignment": assignment, "form": form, "attempts_left": assignment.max_attempts - previous})
+        return render(request, "questions/assignment_submitted.html", {"assignment": assignment, "response": response, "show_results": assignment.form.show_results, "listening_passage": assignment.form.listening_passages.prefetch_related("segments").first()})
+    passage = assignment.form.listening_passages.prefetch_related("segments").first()
+    return render(request, "questions/assignment_take.html", {"assignment": assignment, "form": form, "attempts_left": assignment.max_attempts - previous, "listening_passage": passage})
+
+
+@login_required
+def listening_audio(request, assignment_id, passage_id):
+    assignment = get_object_or_404(Assignment, pk=assignment_id, is_published=True)
+    role = user_role(request.user)
+    if role == UserProfile.Role.STUDENT:
+        if not assignment.classroom.enrollments.filter(student=request.user, is_active=True).exists():
+            return HttpResponseForbidden("Anda bukan anggota kelas ini.")
+        if assignment.available_from and timezone.now() < assignment.available_from:
+            return HttpResponseForbidden("Tugas belum tersedia.")
+        if assignment.due_at and timezone.now() > assignment.due_at:
+            return HttpResponseForbidden("Tugas sudah ditutup.")
+    elif role == UserProfile.Role.TEACHER:
+        if assignment.created_by_id != request.user.pk and not assignment.classroom.teachers.filter(pk=request.user.pk).exists() and assignment.classroom.homeroom_teacher_id != request.user.pk:
+            return HttpResponseForbidden("Anda tidak memiliki akses ke tugas ini.")
+    passage = get_object_or_404(ListeningPassage, pk=passage_id, form=assignment.form)
+    if not passage.audio:
+        raise Http404("Audio listening belum dibuat.")
+    if role == UserProfile.Role.STUDENT:
+        playback, _ = ListeningPlayback.objects.get_or_create(passage=passage, assignment=assignment, student=request.user)
+        updated = ListeningPlayback.objects.filter(pk=playback.pk, plays__lt=passage.max_plays).update(plays=F("plays") + 1, last_played_at=timezone.now())
+        if not updated:
+            return HttpResponse("Batas pemutaran audio telah tercapai.", status=429)
+    response = FileResponse(passage.audio.open("rb"), content_type="audio/wav")
+    response["Cache-Control"] = "private, no-store"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
 
 @login_required
 def form_create(request):
