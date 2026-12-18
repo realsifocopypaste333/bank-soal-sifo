@@ -1,0 +1,44 @@
+from django.core.management.base import BaseCommand, CommandError
+from orchestration.git_orchestration import (
+    OrchestrationError, initialize, status, sync_outboxes, snapshot_all_stores,
+    add_coding_note, start_work, record_file_change, finish_work,
+)
+import time
+
+class Command(BaseCommand):
+    help = "Operate SIFO's three-store SQLite-Git orchestration."
+    def add_arguments(self, parser):
+        parser.add_argument("action", choices=["init","check","status","sync","snapshot-all","add-note","start-work","record-file","finish-work","daemon"])
+        parser.add_argument("--project", default="bank-soal-sifo")
+        parser.add_argument("--title", default="")
+        parser.add_argument("--body", default="")
+        parser.add_argument("--root", default=".")
+        parser.add_argument("--goal", default="")
+        parser.add_argument("--session", default="")
+        parser.add_argument("--path", default="")
+        parser.add_argument("--operation", default="modified")
+        parser.add_argument("--interval", type=int, default=15)
+    def handle(self, *args, **o):
+        try:
+            action=o["action"]
+            if action in {"init","check","status"}:
+                initialize()
+                result=status()
+                if action=="check" and not result["healthy"]:
+                    raise OrchestrationError("One or more stores failed validation.")
+            elif action=="sync": result=sync_outboxes()
+            elif action=="snapshot-all": result=snapshot_all_stores()
+            elif action=="add-note": result=add_coding_note(o["project"],o["title"],o["body"])
+            elif action=="start-work": result=start_work(o["root"],o["goal"])
+            elif action=="record-file": result=record_file_change(o["session"],o["path"],o["operation"])
+            elif action=="finish-work": result=finish_work(o["session"])
+            else:
+                if not 3 <= o["interval"] <= 300: raise OrchestrationError("interval must be 3..300 seconds")
+                initialize()
+                while True:
+                    sync_outboxes()
+                    time.sleep(o["interval"])
+                return
+            self.stdout.write(str(result))
+        except (OrchestrationError, OSError, ValueError) as exc:
+            raise CommandError(str(exc)) from exc
