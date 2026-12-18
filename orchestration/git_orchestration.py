@@ -98,15 +98,19 @@ def initialize_stores_only():
     for name,path in (("main",MAIN_DB),("coding",CODING_DB),("working",WORKING_DB)):
         if not path.exists(): _init_one(name,path)
 
+def _display_path(path):
+    try: return str(path.relative_to(settings.BASE_DIR))
+    except ValueError: return str(path)
+
 def status():
     stores={}
     for name,path in (("main",MAIN_DB),("coding",CODING_DB),("working",WORKING_DB)):
         try:
             with _db(path) as db:
                 integrity=db.execute("PRAGMA integrity_check").fetchone()[0]
-                stores[name]={"path":str(path.relative_to(settings.BASE_DIR)),"exists":True,"integrity":integrity,"schema":db.execute("PRAGMA user_version").fetchone()[0]}
+                stores[name]={"path":_display_path(path),"exists":True,"integrity":integrity,"schema":db.execute("PRAGMA user_version").fetchone()[0]}
         except (sqlite3.Error,OSError) as exc: stores[name]={"path":str(path),"exists":path.exists(),"error":str(exc)}
-    return {"healthy":all(x.get("integrity")=="ok" and x.get("schema")==1 for x in stores.values()),"stores":stores,"git_vaults":{n:{"path":str(p.relative_to(settings.BASE_DIR)),"initialized":(p/".git").exists()} for n,p in (("main",MAIN_GIT),("coding",CODING_GIT),("working",WORKING_GIT))}}
+    return {"healthy":all(x.get("integrity")=="ok" and x.get("schema")==1 for x in stores.values()),"stores":stores,"git_vaults":{n:{"path":_display_path(p),"initialized":(p/".git").exists()} for n,p in (("main",MAIN_GIT),("coding",CODING_GIT),("working",WORKING_GIT))}}
 
 def add_coding_note(project,title,body):
     initialize_stores_only(); project=str(project).strip()[:160]; title=str(title).strip()[:300]; body=str(body)
