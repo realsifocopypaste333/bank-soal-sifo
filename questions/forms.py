@@ -1,7 +1,7 @@
 from django import forms
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth import get_user_model
-from .models import Form, Question
+from .models import Form, Question, Classroom, Subject, Assignment
 
 class SignupForm(UserCreationForm):
     email = forms.EmailField(required=True)
@@ -12,7 +12,7 @@ class SignupForm(UserCreationForm):
 class FormEditorForm(forms.ModelForm):
     class Meta:
         model = Form
-        fields = ["title", "description", "is_quiz", "collect_email", "allow_multiple_responses"]
+        fields = ["title", "description", "classroom", "subject", "is_quiz", "collect_email", "allow_multiple_responses"]
         widgets = {"description": forms.Textarea(attrs={"rows": 3})}
 
 class QuestionEditorForm(forms.ModelForm):
@@ -35,6 +35,12 @@ class QuestionEditorForm(forms.ModelForm):
         if commit:
             obj.save()
         return obj
+
+class AssignmentEditorForm(forms.ModelForm):
+    class Meta:
+        model = Assignment
+        fields = ["title", "instructions", "classroom", "subject", "form", "available_from", "due_at", "max_attempts", "is_published"]
+        widgets = {"available_from": forms.DateTimeInput(attrs={"type": "datetime-local"}), "due_at": forms.DateTimeInput(attrs={"type": "datetime-local"})}
 
 class PublicResponseForm(forms.Form):
     def __init__(self, *args, questions, **kwargs):
