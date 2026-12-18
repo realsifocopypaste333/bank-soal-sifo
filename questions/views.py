@@ -3,9 +3,13 @@ from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.db.models import Count, F
-from django.http import FileResponse, Http404, HttpResponse, HttpResponseForbidden
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseForbidden, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
+from datetime import timedelta
+import re
+import uuid
 from django.views.decorators.http import require_POST
 import random
 from .forms import FormEditorForm, QuestionEditorForm, PublicResponseForm, SignupForm, AssignmentEditorForm, ClassroomSetupForm, SubjectSetupForm
@@ -155,31 +159,114 @@ def assignment_detail(request, assignment_id):
 
 
 @login_required
-def listening_audio(request, assignment_id, passage_id):
+def _authorized_listening_assignment(request, assignment_id):
     assignment = get_object_or_404(Assignment, pk=assignment_id, is_published=True)
     role = user_role(request.user)
     if role == UserProfile.Role.STUDENT:
         if not assignment.classroom.enrollments.filter(student=request.user, is_active=True).exists():
-            return HttpResponseForbidden("Anda bukan anggota kelas ini.")
+            return None, HttpResponseForbidden("Anda bukan anggota kelas ini.")
         if assignment.available_from and timezone.now() < assignment.available_from:
-            return HttpResponseForbidden("Tugas belum tersedia.")
+            return None, HttpResponseForbidden("Tugas belum tersedia.")
         if assignment.due_at and timezone.now() > assignment.due_at:
-            return HttpResponseForbidden("Tugas sudah ditutup.")
+            return None, HttpResponseForbidden("Tugas sudah ditutup.")
     elif role == UserProfile.Role.TEACHER:
         if assignment.created_by_id != request.user.pk and not assignment.classroom.teachers.filter(pk=request.user.pk).exists() and assignment.classroom.homeroom_teacher_id != request.user.pk:
-            return HttpResponseForbidden("Anda tidak memiliki akses ke tugas ini.")
+            return None, HttpResponseForbidden("Anda tidak memiliki akses ke tugas ini.")
+    elif role != UserProfile.Role.ADMIN:
+        return None, HttpResponseForbidden("Anda tidak memiliki akses ke audio ini.")
+    return assignment, None
+
+
+@login_required
+@require_POST
+def listening_start(request, assignment_id, passage_id):
+    assignment, denied = _authorized_listening_assignment(request, assignment_id)
+    if denied:
+        return denied
     passage = get_object_or_404(ListeningPassage, pk=passage_id, form=assignment.form)
     if not passage.audio:
         raise Http404("Audio listening belum dibuat.")
-    if role == UserProfile.Role.STUDENT:
+    audio_url = reverse("listening_audio", kwargs={"assignment_id": assignment.pk, "passage_id": passage.pk})
+    if user_role(request.user) == UserProfile.Role.STUDENT:
         playback, _ = ListeningPlayback.objects.get_or_create(passage=passage, assignment=assignment, student=request.user)
-        updated = ListeningPlayback.objects.filter(pk=playback.pk, plays__lt=passage.max_plays).update(plays=F("plays") + 1, last_played_at=timezone.now())
+        token = uuid.uuid4()
+        now = timezone.now()
+        updated = ListeningPlayback.objects.filter(pk=playback.pk, plays__lt=passage.max_plays).update(
+            plays=F("plays") + 1, active_token=token,
+            token_expires_at=now + timedelta(minutes=30), last_played_at=now,
+        )
         if not updated:
-            return HttpResponse("Batas pemutaran audio telah tercapai.", status=429)
-    response = FileResponse(passage.audio.open("rb"), content_type="audio/wav")
+            return JsonResponse({"error": "Batas pemutaran audio telah tercapai."}, status=429)
+        playback.refresh_from_db()
+        audio_url += "?token=" + str(token)
+        return JsonResponse({"audio_url": audio_url, "plays_remaining": passage.max_plays - playback.plays})
+    return JsonResponse({"audio_url": audio_url, "plays_remaining": None})
+
+
+@login_required
+def listening_audio(request, assignment_id, passage_id):
+    assignment, denied = _authorized_listening_assignment(request, assignment_id)
+    if denied:
+        return denied
+    passage = get_object_or_404(ListeningPassage, pk=passage_id, form=assignment.form)
+    if not passage.audio:
+        raise Http404("Audio listening belum dibuat.")
+    if user_role(request.user) == UserProfile.Role.STUDENT:
+        token = request.GET.get("token", "")
+        try:
+            token = uuid.UUID(token)
+        except (ValueError, TypeError, AttributeError):
+            return HttpResponseForbidden("Mulai sesi pemutaran terlebih dahulu.")
+        valid = ListeningPlayback.objects.filter(
+            passage=passage, assignment=assignment, student=request.user,
+            active_token=token, token_expires_at__gt=timezone.now(),
+        ).exists()
+        if not valid:
+            return HttpResponseForbidden("Sesi pemutaran audio tidak valid atau sudah kedaluwarsa.")
+
+    audio_file = passage.audio.open("rb")
+    size = passage.audio.size
+    range_header = request.headers.get("Range", "")
+    if range_header:
+        match = re.fullmatch(r"bytes=(\\d*)-(\\d*)", range_header.strip())
+        if not match or (not match.group(1) and not match.group(2)):
+            audio_file.close()
+            return HttpResponse(status=416, headers={"Content-Range": f"bytes */{size}"})
+        if not match.group(1):
+            suffix = int(match.group(2))
+            start = max(size - suffix, 0)
+            end = size - 1
+        else:
+            start = int(match.group(1))
+            end = int(match.group(2)) if match.group(2) else size - 1
+        if start >= size or end < start:
+            audio_file.close()
+            return HttpResponse(status=416, headers={"Content-Range": f"bytes */{size}"})
+        end = min(end, size - 1)
+        length = end - start + 1
+        def stream_range():
+            try:
+                audio_file.seek(start)
+                remaining = length
+                while remaining:
+                    chunk = audio_file.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+                    yield chunk
+            finally:
+                audio_file.close()
+        response = StreamingHttpResponse(stream_range(), status=206, content_type="audio/wav")
+        response["Content-Range"] = f"bytes {start}-{end}/{size}"
+        response["Content-Length"] = str(length)
+    else:
+        response = FileResponse(audio_file, content_type="audio/wav")
+        response["Content-Length"] = str(size)
+    response["Accept-Ranges"] = "bytes"
     response["Cache-Control"] = "private, no-store"
     response["X-Content-Type-Options"] = "nosniff"
     return response
+
 
 @login_required
 def form_create(request):
