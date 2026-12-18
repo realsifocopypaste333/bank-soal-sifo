@@ -228,7 +228,7 @@ def listening_audio(request, assignment_id, passage_id):
     size = passage.audio.size
     range_header = request.headers.get("Range", "")
     if range_header:
-        match = re.fullmatch(r"bytes=(\\d*)-(\\d*)", range_header.strip())
+        match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header.strip())
         if not match or (not match.group(1) and not match.group(2)):
             audio_file.close()
             return HttpResponse(status=416, headers={"Content-Range": f"bytes */{size}"})
