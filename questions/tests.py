@@ -84,3 +84,52 @@ class EducationAccessTests(TestCase):
         response = self.client.post(reverse("classroom_enroll", kwargs={"classroom_id": self.classroom.pk}), {"students": [self.student.pk]})
         self.assertEqual(response.status_code, 302)
         self.assertTrue(self.classroom.students.filter(pk=self.student.pk).exists())
+
+    def test_true_false_question_uses_normalized_auto_grading_and_pass_mark(self):
+        self.form.is_quiz = True
+        self.form.pass_mark = 70
+        self.form.save()
+        question = Question.objects.create(
+            form=self.form, title="The sky is blue", kind=Question.Kind.TRUE_FALSE,
+            correct_answer="true", points=2, explanation="Blue light is scattered in the atmosphere.",
+        )
+        response = self.client.post(reverse("public_form", kwargs={"public_id": self.form.public_id}), {
+            f"q_{self.question.pk}": "student",
+            f"q_{question.pk}": "true",
+        })
+        self.assertEqual(response.status_code, 200)
+        result = Response.objects.latest("submitted_at")
+        self.assertEqual(result.score, 2)
+        self.assertEqual(result.max_score, 2)
+        self.assertTrue(result.passed)
+
+    def test_checkbox_answers_are_scored_as_unordered_sets(self):
+        self.form.is_quiz = True
+        self.form.save()
+        question = Question.objects.create(
+            form=self.form, title="Select correct items", kind=Question.Kind.CHECKBOXES,
+            options=["A", "B", "C"], correct_answer=["A", "C"], points=3,
+        )
+        response = self.client.post(reverse("public_form", kwargs={"public_id": self.form.public_id}), {
+            f"q_{self.question.pk}": "student",
+            f"q_{question.pk}": ["C", "A"],
+        })
+        self.assertEqual(response.status_code, 200)
+        result = Response.objects.latest("submitted_at")
+        self.assertEqual(result.score, 3)
+        self.assertTrue(result.passed)
+
+    def test_essay_is_not_auto_scored(self):
+        self.form.is_quiz = True
+        self.form.save()
+        question = Question.objects.create(
+            form=self.form, title="Explain", kind=Question.Kind.ESSAY, points=5,
+        )
+        response = self.client.post(reverse("public_form", kwargs={"public_id": self.form.public_id}), {
+            f"q_{self.question.pk}": "student",
+            f"q_{question.pk}": "My essay",
+        })
+        self.assertEqual(response.status_code, 200)
+        result = Response.objects.latest("submitted_at")
+        self.assertEqual(result.max_score, 0)
+        self.assertIsNone(result.passed)
