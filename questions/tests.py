@@ -68,3 +68,19 @@ class EducationAccessTests(TestCase):
         self.client.login(username="admin", password="Admin-pass-123")
         response = self.client.get("/admin/")
         self.assertEqual(response.status_code, 200)
+
+    def test_admin_can_open_academic_manager(self):
+        self.client.login(username="admin", password="Admin-pass-123")
+        response = self.client.get(reverse("academic_manage"))
+        self.assertEqual(response.status_code, 200)
+
+    def test_student_cannot_open_academic_manager(self):
+        self.client.login(username="student", password="Student-pass-123")
+        response = self.client.get(reverse("academic_manage"))
+        self.assertEqual(response.status_code, 403)
+
+    def test_admin_can_enroll_student(self):
+        self.client.login(username="admin", password="Admin-pass-123")
+        response = self.client.post(reverse("classroom_enroll", kwargs={"classroom_id": self.classroom.pk}), {"students": [self.student.pk]})
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(self.classroom.students.filter(pk=self.student.pk).exists())
