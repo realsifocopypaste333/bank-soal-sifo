@@ -37,12 +37,20 @@ class QuestionEditorForm(forms.ModelForm):
         return obj
 
 class ClassroomSetupForm(forms.ModelForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        teacher_users = get_user_model().objects.filter(profile__role="teacher")
+        self.fields["homeroom_teacher"].queryset = teacher_users
+        self.fields["teachers"].queryset = teacher_users
     class Meta:
         model = Classroom
         fields = ["name", "code", "academic_year", "description", "homeroom_teacher", "teachers", "subjects", "is_active"]
         widgets = {"description": forms.Textarea(attrs={"rows": 3})}
 
 class SubjectSetupForm(forms.ModelForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["teachers"].queryset = get_user_model().objects.filter(profile__role="teacher")
     class Meta:
         model = Subject
         fields = ["name", "code", "description", "teachers"]
