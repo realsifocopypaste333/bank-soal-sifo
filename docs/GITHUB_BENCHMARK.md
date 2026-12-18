@@ -23,10 +23,14 @@ Research snapshot: 18 December 2026. Star counts are point-in-time popularity si
 - Configurable question randomization and percentage pass mark.
 - Result visibility and pass/fail reporting.
 - Listening passage with ordered speaker segments, individual local voice-model selection, per-segment rate and pauses.
-- Protected listening audio endpoint with server-side replay limits and enrollment checks.
+- Protected listening audio endpoint with short-lived playback tokens, byte-range streaming, token invalidation on completion, and enrollment/replay checks.
 - Offline Piper synthesis command that writes a real WAV and records its SHA-256.
 
-## Architecture decisions from the wider benchmark\n\nOpen edX and Moodle are mature but carry heavier deployment and licensing footprints. Frappe Education/LMS depend on the Frappe ecosystem. Formbricks has a strong builder experience but a different Next.js/Prisma stack. SIFO therefore adopts the portable product patterns—question pools, review controls, conditional forms, structured lessons, progress dashboards and analytics—without importing those stacks or changing the SQLite-only contract.\n\n## Deliberately not copied
+## Architecture decisions from the wider benchmark
+
+Open edX and Moodle are mature but carry heavier deployment and licensing footprints. Frappe Education/LMS depend on the Frappe ecosystem. Formbricks has a strong builder experience but a different Next.js/Prisma stack. SIFO therefore adopts the portable product patterns—question pools, review controls, conditional forms, structured lessons, progress dashboards and analytics—without importing those stacks or changing the SQLite-only contract.
+
+## Deliberately not copied
 
 - PostgreSQL, MySQL, Redis, cloud TTS, or a mandatory Docker deployment.
 - Any project source whose license is unclear or whose dependencies would violate the SQLite-only/offline deployment target.
