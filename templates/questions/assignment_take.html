@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% block content %}<section class="panel form-cover"><p class="eyebrow">{{ assignment.classroom.name }} · {{ assignment.subject.name }}</p><h1>{{ assignment.title }}</h1><p>{{ assignment.instructions }}</p><p class="muted">Sisa percobaan: {{ attempts_left }}{% if assignment.due_at %} · Tenggat: {{ assignment.due_at }}{% endif %}</p></section>{% if listening_passage and listening_passage.audio %}<section class="panel listening-panel"><p class="eyebrow">LISTENING · {{ listening_passage.locale }}</p><h2>{{ listening_passage.title }}</h2><audio id="listening-audio-player" controls preload="none" controlsList="nodownload">Browser Anda tidak mendukung audio.</audio><button type="button" class="secondary listening-start" id="listening-start" data-start-url="{% url 'listening_start' assignment.pk listening_passage.pk %}" data-csrf="{{ csrf_token }}">Mulai dengarkan · 1 kesempatan</button><p class="muted" id="listening-status">Batas pemutaran: {{ listening_passage.max_plays }} kali.</p><script>
+{% extends "base.html" %}{% block content %}<section class="panel form-cover"><p class="eyebrow">{{ assignment.classroom.name }} · {{ assignment.subject.name }}</p><h1>{{ assignment.title }}</h1><p>{{ assignment.instructions }}</p><p class="muted">Sisa percobaan: {{ attempts_left }}{% if assignment.due_at %} · Tenggat: {{ assignment.due_at }}{% endif %}</p></section>{% if listening_passage and listening_passage.audio %}<section class="panel listening-panel"><p class="eyebrow">LISTENING · {{ listening_passage.locale }}</p><h2>{{ listening_passage.title }}</h2><audio id="listening-audio-player" controls preload="none" controlsList="nodownload">Browser Anda tidak mendukung audio.</audio><button type="button" class="secondary listening-start" id="listening-start" data-start-url="{% url 'listening_start' assignment.pk listening_passage.pk %}" data-finish-url="{% url 'listening_finish' assignment.pk listening_passage.pk %}" data-csrf="{{ csrf_token }}">Mulai dengarkan · 1 kesempatan</button><p class="muted" id="listening-status">Batas pemutaran: {{ listening_passage.max_plays }} kali.</p><script>
 document.addEventListener("DOMContentLoaded", function () {
   const button = document.getElementById("listening-start");
   const player = document.getElementById("listening-audio-player");
@@ -27,7 +27,18 @@ document.addEventListener("DOMContentLoaded", function () {
       button.disabled = false;
     }
   });
-  player.addEventListener("ended", function () {
+  player.addEventListener("ended", async function () {
+    const token = new URL(player.src, window.location.href).searchParams.get("token");
+    if (token) {
+      try {
+        await fetch(button.dataset.finishUrl, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {"X-CSRFToken": button.dataset.csrf, "Content-Type": "application/x-www-form-urlencoded"},
+          body: "token=" + encodeURIComponent(token)
+        });
+      } catch (error) {}
+    }
     player.removeAttribute("src");
     player.load();
     button.disabled = false;
